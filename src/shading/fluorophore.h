@@ -102,9 +102,7 @@ namespace lambda {
 
                     Float cumulativeDensity = 0;
 
-                    int j;
-
-                    for (j = 0; j < numFluorophores; j++) {
+                    for (int j = 0; j < numFluorophores; j++) {
                         conditionIn(j, lambdaEmission, meanLambdaExcitation, variance, weight);
 
                         cumulativeDensity += weight;

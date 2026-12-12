@@ -39,7 +39,9 @@ namespace lambda {
 
                 allocator.prefetch();
 
-                outputProgress(program, 0, totalPixels);
+                auto outputProgress = [&](int completed) { std::cout << "\r" << program << ": " << int(100.0 * completed / totalPixels) << "% complete" << std::flush; };
+
+                outputProgress(0);
 
                 int * completed = allocator.makeHost(0);
 
@@ -50,7 +52,7 @@ namespace lambda {
                 while (current < totalPixels) {
                     current = std::atomic_ref<int>(*completed).load(std::memory_order_relaxed);
 
-                    outputProgress(program, current, totalPixels);
+                    outputProgress(current);
 
                     if (!running()) break;
 
@@ -59,7 +61,7 @@ namespace lambda {
 
                 synchronize(thread);
 
-                outputProgress(program, totalPixels, totalPixels);
+                outputProgress(totalPixels);
 
                 std::cout << std::endl;
 
@@ -71,8 +73,6 @@ namespace lambda {
             }
 
         private:
-            static void outputProgress(const std::string & program, int completed, int totalPixels) { std::cout << "\r" << program << ": " << int(100.0 * completed / totalPixels) << "% complete" << std::flush; }
-
             #ifdef __CUDACC__
                 static std::thread render(Integrator * integrator, int * completed) {
                     dim3 block(constants::BLOCK_W, constants::BLOCK_H);

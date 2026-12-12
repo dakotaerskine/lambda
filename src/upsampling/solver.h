@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cmath>
+#include <vector>
 
 #include "core/color.h"
 #include "core/constants.h"
@@ -13,9 +14,8 @@ namespace lambda {
         public:
             Solver() = delete;
 
-            static void solveGrid(const ColorSpace * space, float * upsamplingScale, float (* upsamplingLUT)[constants::UPSAMPLING_RESOLUTION][constants::UPSAMPLING_RESOLUTION][constants::UPSAMPLING_RESOLUTION][3]) {
-                Vector<double, 3> whitepoint;
-                Vector<double, 3> response[constants::CIE_LAMBDA_BINS];
+            static std::vector<Vector<double, 3>> integrateResponse(const ColorSpace * space, Vector<double, 3> & whitepoint) {
+                std::vector<Vector<double, 3>> response;
 
                 double rawYIntegral = 0;
 
@@ -33,70 +33,14 @@ namespace lambda {
                     double illumination = space->illuminant(lambda) / rawYIntegral;
                     double weight = (i == 0 || i == constants::CIE_LAMBDA_BINS - 1) ? 1.0 / 3.0 : (i % 2 == 1 ? 4.0 / 3.0 : 2.0 / 3.0);
 
-                    response[i] = space->toRGB(Vector<double, 3>(constants::CIE_XYZ_1931[i])) * illumination * weight;
-
-                    for (int j = 0; j < 3; j++) whitepoint[j] += constants::CIE_XYZ_1931[i][j] * illumination * weight;
+                    whitepoint += Vector<double, 3>(constants::CIE_XYZ_1931[i]) * illumination * weight;
+                    response.push_back(space->toRGB(Vector<double, 3>(constants::CIE_XYZ_1931[i])) * illumination * weight);
                 }
 
-                for (int j = 0; j < constants::UPSAMPLING_RESOLUTION; j++) upsamplingScale[j] = float(utils::smoothStep(utils::smoothStep(double(j) / (constants::UPSAMPLING_RESOLUTION - 1))));
-
-                int nTasks = 3 * constants::UPSAMPLING_RESOLUTION;
-
-                #pragma omp parallel for schedule(dynamic)
-                for (int task = 0; task < nTasks; task++) {
-                    int channel = task / constants::UPSAMPLING_RESOLUTION;
-                    int index = task % constants::UPSAMPLING_RESOLUTION;
-
-                    double y = double(index) / (constants::UPSAMPLING_RESOLUTION - 1);
-
-                    for (int j = 0; j < constants::UPSAMPLING_RESOLUTION; j++) {
-                        double x = double(j) / (constants::UPSAMPLING_RESOLUTION - 1);
-
-                        Vector<double, 3> coefficients, color;
-
-                        int start = constants::UPSAMPLING_RESOLUTION / 5;
-
-                        for (int k = start; k < constants::UPSAMPLING_RESOLUTION; k++) {
-                            double b = upsamplingScale[k];
-
-                            color[channel] = b;
-                            color[(channel + 1) % 3] = x * b;
-                            color[(channel + 2) % 3] = y * b;
-
-                            solveLM(space, color, whitepoint, coefficients, response);
-
-                            double c0 = constants::CIE_LAMBDA_MIN;
-                            double c1 = 1.0 / (constants::CIE_LAMBDA_MAX - constants::CIE_LAMBDA_MIN);
-
-                            upsamplingLUT[channel][k][index][j][0] = float(coefficients[0] * c1 * c1);
-                            upsamplingLUT[channel][k][index][j][1] = float(coefficients[1] * c1 - 2 * coefficients[0] * c0 * c1 * c1);
-                            upsamplingLUT[channel][k][index][j][2] = float(coefficients[2] - coefficients[1] * c0 * c1 + coefficients[0] * c0 * c0 * c1 * c1);
-                        }
-
-                        coefficients = Vector<double, 3>();
-
-                        for (int k = start - 1; k >= 0; k--) {
-                            double b = upsamplingScale[k];
-
-                            color[channel] = b;
-                            color[(channel + 1) % 3] = x * b;
-                            color[(channel + 2) % 3] = y * b;
-
-                            solveLM(space, color, whitepoint, coefficients, response);
-
-                            double c0 = constants::CIE_LAMBDA_MIN;
-                            double c1 = 1.0 / (constants::CIE_LAMBDA_MAX - constants::CIE_LAMBDA_MIN);
-
-                            upsamplingLUT[channel][k][index][j][0] = float(coefficients[0] * c1 * c1);
-                            upsamplingLUT[channel][k][index][j][1] = float(coefficients[1] * c1 - 2 * coefficients[0] * c0 * c1 * c1);
-                            upsamplingLUT[channel][k][index][j][2] = float(coefficients[2] - coefficients[1] * c0 * c1 + coefficients[0] * c0 * c0 * c1 * c1);
-                        }
-                    }
-                }
+                return response;
             }
 
-        private:
-            static Vector<double, 3> residual(const ColorSpace * space, const Vector<double, 3> & color, const Vector<double, 3> & whitepoint, const Vector<double, 3> & coefficients, const Vector<double, 3> response[constants::CIE_LAMBDA_BINS]) {
+            static Vector<double, 3> residual(const ColorSpace * space, const Vector<double, 3> & color, const Vector<double, 3> & whitepoint, const Vector<double, 3> & coefficients, const std::vector<Vector<double, 3>> & response) {
                 Vector<double, 3> out;
 
                 double inverseRange = 1.0 / (constants::CIE_LAMBDA_MAX - constants::CIE_LAMBDA_MIN);
@@ -108,20 +52,10 @@ namespace lambda {
                     out += response[i] * utils::sigmoid(x);
                 }
 
-                out = space->toLab(out, whitepoint);
-
-                Vector<double, 3> res;
-
-                for (int i = 0; i < 3; i++) res[i] = color[i];
-
-                res = space->toLab(res, whitepoint);
-
-                for (int i = 0; i < 3; i++) res[i] -= out[i];
-
-                return res;
+                return space->toLab(color, whitepoint) - space->toLab(out, whitepoint);
             }
 
-            static double solveLM(const ColorSpace * space, const Vector<double, 3> & color, const Vector<double, 3> & whitepoint, Vector<double, 3> & coefficients, const Vector<double, 3> response[constants::CIE_LAMBDA_BINS]) {
+            static double optimizeCoefficients(const ColorSpace * space, const Vector<double, 3> & color, const Vector<double, 3> & whitepoint, Vector<double, 3> & coefficients, const std::vector<Vector<double, 3>> & response) {
                 double h = constants::LM_JACOBIAN_STEP;
 
                 Vector<double, 3> res = residual(space, color, whitepoint, coefficients, response);
@@ -195,6 +129,57 @@ namespace lambda {
                 }
 
                 return std::sqrt(cost);
+            }
+
+            static Vector<float, 3> denormalizeCoefficients(const Vector<double, 3> & coefficients) {
+                double c0 = constants::CIE_LAMBDA_MIN;
+                double c1 = 1.0 / (constants::CIE_LAMBDA_MAX - constants::CIE_LAMBDA_MIN);
+
+                return Vector<float, 3>(coefficients[0] * c1 * c1, coefficients[1] * c1 - 2 * coefficients[0] * c0 * c1 * c1, coefficients[2] - coefficients[1] * c0 * c1 + coefficients[0] * c0 * c0 * c1 * c1);
+            }
+
+            static void solveUpsampling(const ColorSpace * space, float * upsamplingScale, Vector<float, 3> (* upsamplingTable)[constants::UPSAMPLING_RESOLUTION][constants::UPSAMPLING_RESOLUTION][constants::UPSAMPLING_RESOLUTION]) {
+                Vector<double, 3> whitepoint;
+
+                std::vector<Vector<double, 3>> response = integrateResponse(space, whitepoint);
+
+                for (int j = 0; j < constants::UPSAMPLING_RESOLUTION; j++) upsamplingScale[j] = float(utils::smoothStep(utils::smoothStep(double(j) / (constants::UPSAMPLING_RESOLUTION - 1))));
+
+                int nTasks = 3 * constants::UPSAMPLING_RESOLUTION;
+
+                #pragma omp parallel for schedule(dynamic)
+                for (int task = 0; task < nTasks; task++) {
+                    int channel = task / constants::UPSAMPLING_RESOLUTION;
+                    int index = task % constants::UPSAMPLING_RESOLUTION;
+
+                    double y = double(index) / (constants::UPSAMPLING_RESOLUTION - 1);
+
+                    for (int j = 0; j < constants::UPSAMPLING_RESOLUTION; j++) {
+                        double x = double(j) / (constants::UPSAMPLING_RESOLUTION - 1);
+
+                        Vector<double, 3> coefficients, color;
+
+                        int start = constants::UPSAMPLING_RESOLUTION / 5;
+
+                        auto computeCoefficients = [&](int k) {
+                            double b = upsamplingScale[k];
+
+                            color[channel] = b;
+                            color[(channel + 1) % 3] = x * b;
+                            color[(channel + 2) % 3] = y * b;
+
+                            optimizeCoefficients(space, color, whitepoint, coefficients, response);
+
+                            upsamplingTable[channel][k][index][j] = denormalizeCoefficients(coefficients);
+                        };
+
+                        for (int k = start; k < constants::UPSAMPLING_RESOLUTION; k++) computeCoefficients(k);
+
+                        coefficients = Vector<double, 3>();
+
+                        for (int k = start - 1; k >= 0; k--) computeCoefficients(k);
+                    }
+                }
             }
     };
 }

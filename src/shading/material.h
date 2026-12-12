@@ -11,148 +11,96 @@
 #include "math/ray.h"
 #include "math/spectrum.h"
 #include "math/vector.h"
+#include "pointer/material.h"
+#include "pointer/medium.h"
 #include "shading/fluorophore.h"
 #include "shading/texture.h"
 
 namespace lambda {
-    class Medium;
-
-    class Material {
+    class DiffuseMaterial {
         public:
-            Material() : type(Type::DIFFUSE) {}
+            DiffuseMaterial() : fluorophore(nullptr) {}
 
-            static Material makeDiffuse(SpectrumTexture * r, Fluorophore * f) {
-                Material material;
+            DiffuseMaterial(SpectrumTexturePointer _reflectance, Fluorophore * _fluorophore) : reflectance(_reflectance), fluorophore(_fluorophore) {}
 
-                material.type = Type::DIFFUSE;
-                material.diffuse.reflectance = r;
-                material.diffuse.fluorophore = f;
-
-                return material;
-            }
-
-            static Material makeFresnel(LinearSpectrum<Complex> * n0, LinearSpectrum<Complex> * n1, ScalarTexture * alphaX, ScalarTexture * alphaY) {
-                Material material;
-
-                material.type = Type::FRESNEL;
-                material.fresnel.n0 = n0;
-                material.fresnel.n1 = n1;
-                material.fresnel.alphaX = alphaX;
-                material.fresnel.alphaY = alphaY;
-
-                return material;
-            }
-
-            static Material makeCoated(int numLayers, LinearSpectrum<Complex> ** n, ScalarTexture ** d, Material * substrate) {
-                Material material;
-
-                material.type = Type::COATED;
-                material.coated.numLayers = numLayers;
-                material.coated.n = n;
-                material.coated.d = d;
-                material.coated.substrate = substrate;
-
-                return material;
-            }
-
-            static Material makeEmissive(SpectrumTexture * e) {
-                Material material;
-
-                material.type = Type::EMISSIVE;
-                material.emissive.emission = e;
-
-                return material;
-            }
-
-            bool isIdealFresnel() const {
-                switch (type) {
-                    case Type::DIFFUSE: return false;
-                    case Type::FRESNEL: return true;
-                    case Type::COATED: return false;
-                    case Type::EMISSIVE: return false;
-                }
-
-                return false;
-            }
-
-            LAMBDA_HOST_DEVICE bool isEmissive() const {
-                switch (type) {
-                    case Type::DIFFUSE: return false;
-                    case Type::FRESNEL: return false;
-                    case Type::COATED: return false;
-                    case Type::EMISSIVE: return true;
-                }
-
-                return false;
-            }
-
-            LAMBDA_HOST_DEVICE Float averageEmission() const {
-                switch (type) {
-                    case Type::DIFFUSE: return 0;
-                    case Type::FRESNEL: return 0;
-                    case Type::COATED: return 0;
-                    case Type::EMISSIVE: return emissive.emission->getAverage();
-                }
-
-                return 0;
-            }
-
-            LAMBDA_DEVICE bool isSpecular(const Intersection & intersection) const {
-                switch (type) {
-                    case Type::DIFFUSE: return false;
-                    case Type::FRESNEL: return fresnel.alphaX->evaluate(intersection) <= constants::SPECULAR_ALPHA || fresnel.alphaY->evaluate(intersection) <= constants::SPECULAR_ALPHA;
-                    case Type::COATED: return coated.substrate->fresnel.alphaX->evaluate(intersection) <= constants::SPECULAR_ALPHA || coated.substrate->fresnel.alphaY->evaluate(intersection) <= constants::SPECULAR_ALPHA;
-                    case Type::EMISSIVE: return false;
-                }
-
-                return false;
-            }
+            LAMBDA_DEVICE bool isSpecular(const Intersection &) const { return false; }
 
             LAMBDA_DEVICE SampledSpectrum<Float> sampleLambdas(const Intersection & intersection, const SampledSpectrum<Float> & lambdas, SampledSpectrum<Float> & probabilityDensity, bool collapsed, Random & state) const {
-                switch (type) {
-                    case Type::DIFFUSE: return sampleLambdasDiffuse(intersection, lambdas, probabilityDensity, collapsed, state);
-                    case Type::FRESNEL: return lambdas;
-                    case Type::COATED: return lambdas;
-                    case Type::EMISSIVE: return lambdas;
+                if (!fluorophore) return lambdas;
+
+                SampledSpectrum<Float> lambdasExcitation = lambdas;
+
+                for (int i = 0; i < (!collapsed ? constants::HERO_COUNT : 1); i++) {
+                    Float lambdaEmission = lambdas[i];
+
+                    lambdasExcitation[i] = fluorophore->sample(lambdaEmission, reflectance.evaluate(intersection, lambdaEmission), probabilityDensity[i], state);
                 }
 
-                return lambdas;
-            }
-
-            LAMBDA_DEVICE SampledSpectrum<Float> emission(const Intersection & intersection, const Ray & r, bool collapsed) const {
-                switch (type) {
-                    case Type::DIFFUSE: return SampledSpectrum<Float>();
-                    case Type::FRESNEL: return SampledSpectrum<Float>();
-                    case Type::COATED: return SampledSpectrum<Float>();
-                    case Type::EMISSIVE: return emissionEmissive(intersection, r, collapsed);
-                }
-
-                return SampledSpectrum<Float>();
+                return lambdasExcitation;
             }
 
             LAMBDA_DEVICE SampledSpectrum<Float> evaluate(const Intersection & intersection, const Ray & rIn, const Ray & rOut, SampledSpectrum<Float> & probabilityDensity, bool collapsed) const {
-                switch (type) {
-                    case Type::DIFFUSE: return evaluateDiffuse(intersection, rIn, rOut, probabilityDensity, collapsed);
-                    case Type::FRESNEL: return evaluateFresnel(nullptr, intersection, rIn, rOut, probabilityDensity, collapsed);
-                    case Type::COATED: return coated.substrate->evaluateFresnel(this, intersection, rIn, rOut, probabilityDensity, collapsed);
-                    case Type::EMISSIVE: return SampledSpectrum<Float>();
+                Float cosTheta = dot(intersection.transformedNormal, rOut.getDirection());
+
+                probabilityDensity = cosTheta > constants::GRAZING_COS ? SampledSpectrum<Float>(cosTheta / constants::PI) : SampledSpectrum<Float>();
+
+                if (cosTheta <= constants::GRAZING_COS) return SampledSpectrum<Float>();
+
+                SampledSpectrum<Float> attenuation;
+
+                for (int i = 0; i < (!collapsed ? constants::HERO_COUNT : 1); i++) {
+                    attenuation[i] = reflectance.evaluate(intersection, rIn.getLambdas()[i]);
+
+                    if (fluorophore) attenuation[i] = fluorophore->evaluate(rOut.getLambdas()[i], rIn.getLambdas()[i], attenuation[i]);
+
+                    attenuation[i] /= constants::PI;
                 }
 
-                return SampledSpectrum<Float>();
+                return attenuation;
             }
 
-            LAMBDA_DEVICE SampledSpectrum<Float> sample(const Intersection & intersection, Ray & r, const Medium * medium1, SampledSpectrum<Float> & probabilityDensity, Float & radianceScale, bool & collapsed, Random & state) const {
-                switch (type) {
-                    case Type::DIFFUSE: return sampleDiffuse(intersection, r, probabilityDensity, radianceScale, collapsed, state);
-                    case Type::FRESNEL: return sampleFresnel(nullptr, intersection, r, medium1, probabilityDensity, radianceScale, collapsed, state);
-                    case Type::COATED: return coated.substrate->sampleFresnel(this, intersection, r, medium1, probabilityDensity, radianceScale, collapsed, state);
-                    case Type::EMISSIVE: return SampledSpectrum<Float>();
-                }
+            LAMBDA_DEVICE SampledSpectrum<Float> sample(const Intersection & intersection, Ray & r, MediumPointer, SampledSpectrum<Float> & probabilityDensity, Float & radianceScale, bool & collapsed, Random & state) const {
+                SampledSpectrum<Float> lambdas = r.getLambdas();
+                SampledSpectrum<Float> shiftProbabilityDensity(1);
 
-                return SampledSpectrum<Float>();
+                if (fluorophore) lambdas = sampleLambdas(intersection, lambdas, shiftProbabilityDensity, collapsed, state);
+
+                Ray rOut = Ray(intersection.transformedPoint + intersection.geometricNormal * intersection.pointError, utils::randomInHemisphere(intersection.transformedNormal, state), lambdas, r.getMedium());
+
+                radianceScale = 1;
+
+                SampledSpectrum<Float> attenuation = evaluate(intersection, r, rOut, probabilityDensity, collapsed);
+
+                r = rOut;
+
+                if (!(probabilityDensity[0] > 0)) return SampledSpectrum<Float>();
+
+                for (int i = 0; i < (!collapsed ? constants::HERO_COUNT : 1); i++)
+                    if (!(shiftProbabilityDensity[i] > 0)) return SampledSpectrum<Float>();
+
+                return attenuation * dot(intersection.transformedNormal, r.getDirection()) / (probabilityDensity[0] * shiftProbabilityDensity);
             }
 
-            LAMBDA_DEVICE static void fresnelReflectanceTransmittance(const Material * coating, const Intersection & intersection, const Complex & nI, const Complex & nT, Float cosThetaI, Float lambda, Float & reflectance, Float & transmittance) {
+        private:
+            SpectrumTexturePointer reflectance;
+            Fluorophore * fluorophore;
+    };
+
+    class FresnelMaterial {
+        public:
+            FresnelMaterial() : n0(nullptr), n1(nullptr) {}
+
+            FresnelMaterial(LinearSpectrum<Complex> * _n0, LinearSpectrum<Complex> * _n1, ScalarTexturePointer _alphaX, ScalarTexturePointer _alphaY) : n0(_n0), n1(_n1), alphaX(_alphaX), alphaY(_alphaY) {}
+
+            LAMBDA_DEVICE bool isSpecular(const Intersection & intersection) const { return alphaX.evaluate(intersection) <= constants::SPECULAR_ALPHA || alphaY.evaluate(intersection) <= constants::SPECULAR_ALPHA; }
+
+            LAMBDA_DEVICE SampledSpectrum<Float> sampleLambdas(const Intersection &, const SampledSpectrum<Float> & lambdas, SampledSpectrum<Float> &, bool, Random &) const { return lambdas; }
+
+            LAMBDA_DEVICE SampledSpectrum<Float> evaluate(const Intersection & intersection, const Ray & rIn, const Ray & rOut, SampledSpectrum<Float> & probabilityDensity, bool collapsed) const { return evaluate(this, intersection, rIn, rOut, probabilityDensity, collapsed); }
+
+            LAMBDA_DEVICE SampledSpectrum<Float> sample(const Intersection & intersection, Ray & r, MediumPointer medium1, SampledSpectrum<Float> & probabilityDensity, Float & radianceScale, bool & collapsed, Random & state) const { return sample(this, intersection, r, medium1, probabilityDensity, radianceScale, collapsed, state); }
+
+            LAMBDA_DEVICE void fresnel(const Intersection &, const Complex & nI, const Complex & nT, Float cosThetaI, Float, Float & reflectance, Float & transmittance) const {
                 bool absorptive = nT.imag() > constants::ABSORPTIVE_EXTINCTION;
 
                 Complex cosThetaT = Complex(0);
@@ -163,88 +111,33 @@ namespace lambda {
                 Float T_s = 0;
                 Float T_p = 0;
 
-                if (!coating) {
-                    if (!absorptive) {
-                        Float sinTheta = nI.real() / nT.real();
+                if (!absorptive) {
+                    Float sinTheta = nI.real() / nT.real();
 
-                        sinTheta *= sinTheta * (1 - cosThetaI * cosThetaI);
+                    sinTheta *= sinTheta * (1 - cosThetaI * cosThetaI);
 
-                        if (sinTheta >= 1) {
-                            R_s = 1;
-                            R_p = 1;
-
-                            T_s = 0;
-                            T_p = 0;
-                        }
-                        else {
-                            cosThetaT = std::sqrt(1 - sinTheta);
-
-                            R_s = std::fabs((nI.real() * cosThetaI - nT.real() * cosThetaT.real()) / (nI.real() * cosThetaI + nT.real() * cosThetaT.real()));
-                            R_p = std::fabs((nI.real() * cosThetaT.real() - nT.real() * cosThetaI) / (nI.real() * cosThetaT.real() + nT.real() * cosThetaI));
-
-                            T_s = std::fabs(2 * nI.real() * cosThetaI / (nI.real() * cosThetaI + nT.real() * cosThetaT.real()));
-                            T_p = std::fabs(2 * nI.real() * cosThetaI / (nI.real() * cosThetaT.real() + nT.real() * cosThetaI));
-                        }
+                    if (sinTheta >= 1) {
+                        R_s = 1;
+                        R_p = 1;
                     }
                     else {
-                        Complex sinTheta = nI / nT;
-                        sinTheta *= sinTheta * (1 - cosThetaI * cosThetaI);
+                        cosThetaT = std::sqrt(1 - sinTheta);
 
-                        cosThetaT = sqrt(1 - sinTheta);
+                        R_s = std::fabs((nI.real() * cosThetaI - nT.real() * cosThetaT.real()) / (nI.real() * cosThetaI + nT.real() * cosThetaT.real()));
+                        R_p = std::fabs((nI.real() * cosThetaT.real() - nT.real() * cosThetaI) / (nI.real() * cosThetaT.real() + nT.real() * cosThetaI));
 
-                        R_s = abs((nI * cosThetaI - nT * cosThetaT) / (nI * cosThetaI + nT * cosThetaT));
-                        R_p = abs((nI * cosThetaT - nT * cosThetaI) / (nI * cosThetaT + nT * cosThetaI));
+                        T_s = std::fabs(2 * nI.real() * cosThetaI / (nI.real() * cosThetaI + nT.real() * cosThetaT.real()));
+                        T_p = std::fabs(2 * nI.real() * cosThetaI / (nI.real() * cosThetaT.real() + nT.real() * cosThetaI));
                     }
                 }
                 else {
-                    int numLayers = coating->coated.numLayers;
+                    Complex sinTheta = nI / nT;
+                    sinTheta *= sinTheta * (1 - cosThetaI * cosThetaI);
 
-                    const LinearSpectrum<Complex> * const * n = coating->coated.n;
-                    const ScalarTexture * const * d = coating->coated.d;
+                    cosThetaT = sqrt(1 - sinTheta);
 
-                    int jOffset = intersection.frontFacing ? 0 : numLayers - 1;
-                    int jSign = intersection.frontFacing ? 1 : -1;
-
-                    Complex n0 = nI;
-                    Complex n1 = (*n[jOffset])[lambda];
-
-                    Complex nSinThetaSquared = nI * nI * (1 - cosThetaI * cosThetaI);
-
-                    Complex cosCurrent = cosThetaI;
-                    Complex sinNext = nSinThetaSquared / (n1 * n1);
-                    Complex cosNext = sqrt(1 - sinNext);
-
-                    Matrix<Complex, 2> matrices[2];
-                    matrices[0] = interfaceMatrixS(n0, n1, cosCurrent, cosNext);
-                    matrices[1] = interfaceMatrixP(n0, n1, cosCurrent, cosNext);
-
-                    for (int i = 0; i < numLayers; i++) {
-                        n0 = (*n[jOffset + jSign * i])[lambda];
-                        n1 = i == numLayers - 1 ? nT : (*n[jOffset + jSign * (i + 1)])[lambda];
-
-                        cosCurrent = cosNext;
-                        sinNext = nSinThetaSquared / (n1 * n1);
-                        cosNext = sqrt(1 - sinNext);
-
-                        Matrix<Complex, 2> interfaceS = interfaceMatrixS(n0, n1, cosCurrent, cosNext);
-                        Matrix<Complex, 2> interfaceP = interfaceMatrixP(n0, n1, cosCurrent, cosNext);
-
-                        Complex phi = n0 * 2 * constants::PI / lambda * d[jOffset + jSign * i]->evaluate(intersection) * cosCurrent;
-
-                        Matrix<Complex, 2> propagation = Matrix<Complex, 2>(exp(Complex(0, -1) * phi), Complex(0), Complex(0), exp(Complex(0, 1) * phi));
-                        matrices[0] *= propagation * interfaceS;
-                        matrices[1] *= propagation * interfaceP;
-                    }
-
-                    cosThetaT = cosNext;
-
-                    R_s = abs(matrices[0](1, 0) / matrices[0](0, 0));
-                    R_p = abs(matrices[1](1, 0) / matrices[1](0, 0));
-
-                    if (!absorptive) {
-                        T_s = abs(1 / matrices[0](0, 0));
-                        T_p = abs(1 / matrices[1](0, 0));
-                    }
+                    R_s = abs((nI * cosThetaI - nT * cosThetaT) / (nI * cosThetaI + nT * cosThetaT));
+                    R_p = abs((nI * cosThetaT - nT * cosThetaI) / (nI * cosThetaT + nT * cosThetaI));
                 }
 
                 R_s *= R_s;
@@ -264,64 +157,18 @@ namespace lambda {
             }
 
         private:
-            enum class Type { DIFFUSE, FRESNEL, COATED, EMISSIVE };
+            friend class CoatedMaterial;
 
-            Type type;
+            LinearSpectrum<Complex> * n0, * n1;
+            ScalarTexturePointer alphaX, alphaY;
 
-            union {
-                struct { SpectrumTexture * reflectance; Fluorophore * fluorophore; } diffuse;
-                struct { LinearSpectrum<Complex> * n0; LinearSpectrum<Complex> * n1; ScalarTexture * alphaX, * alphaY; } fresnel;
-                struct { int numLayers; LinearSpectrum<Complex> ** n; ScalarTexture ** d; Material * substrate; } coated;
-                struct { SpectrumTexture * emission; } emissive;
-            };
+            template <typename T>
+            requires (std::is_same_v<T, FresnelMaterial> || std::is_same_v<T, CoatedMaterial>)
+            LAMBDA_DEVICE SampledSpectrum<Float> evaluate(const T * interface, const Intersection & intersection, const Ray & rIn, const Ray & rOut, SampledSpectrum<Float> & probabilityDensity, bool collapsed) const {
+                Float evaluatedAlphaX = alphaX.evaluate(intersection);
+                Float evaluatedAlphaY = alphaY.evaluate(intersection);
 
-            LAMBDA_DEVICE SampledSpectrum<Float> sampleLambdasDiffuse(const Intersection & intersection, const SampledSpectrum<Float> & lambdas, SampledSpectrum<Float> & probabilityDensity, bool collapsed, Random & state) const {
-                if (!diffuse.fluorophore) return lambdas;
-
-                SampledSpectrum<Float> lambdasExcitation = lambdas;
-
-                for (int i = 0; i < (!collapsed ? constants::HERO_COUNT : 1); i++) {
-                    Float lambdaEmission = lambdas[i];
-
-                    lambdasExcitation[i] = diffuse.fluorophore->sample(lambdaEmission, diffuse.reflectance->evaluate(intersection, lambdaEmission), probabilityDensity[i], state);
-                }
-
-                return lambdasExcitation;
-            }
-
-            LAMBDA_DEVICE SampledSpectrum<Float> emissionEmissive(const Intersection & intersection, const Ray & r, bool collapsed) const {
-                SampledSpectrum<Float> emission;
-
-                for (int i = 0; i < (!collapsed ? constants::HERO_COUNT : 1); i++) emission[i] = emissive.emission->evaluate(intersection, r.getLambdas()[i]);
-
-                return emission;
-            }
-
-            LAMBDA_DEVICE SampledSpectrum<Float> evaluateDiffuse(const Intersection & intersection, const Ray & rIn, const Ray & rOut, SampledSpectrum<Float> & probabilityDensity, bool collapsed) const {
-                Float cosTheta = dot(intersection.transformedNormal, rOut.getDirection());
-
-                probabilityDensity = cosTheta > constants::GRAZING_COS ? SampledSpectrum<Float>(cosTheta / constants::PI) : SampledSpectrum<Float>();
-
-                if (cosTheta <= constants::GRAZING_COS) return SampledSpectrum<Float>();
-
-                SampledSpectrum<Float> attenuation;
-
-                for (int i = 0; i < (!collapsed ? constants::HERO_COUNT : 1); i++) {
-                    attenuation[i] = diffuse.reflectance->evaluate(intersection, rIn.getLambdas()[i]);
-
-                    if (diffuse.fluorophore) attenuation[i] = diffuse.fluorophore->evaluate(rOut.getLambdas()[i], rIn.getLambdas()[i], attenuation[i]);
-
-                    attenuation[i] /= constants::PI;
-                }
-
-                return attenuation;
-            }
-
-            LAMBDA_DEVICE SampledSpectrum<Float> evaluateFresnel(const Material * coating, const Intersection & intersection, const Ray & rIn, const Ray & rOut, SampledSpectrum<Float> & probabilityDensity, bool collapsed) const {
-                Float alphaX = fresnel.alphaX->evaluate(intersection);
-                Float alphaY = fresnel.alphaY->evaluate(intersection);
-
-                if (alphaX <= constants::SPECULAR_ALPHA || alphaY <= constants::SPECULAR_ALPHA) {
+                if (evaluatedAlphaX <= constants::SPECULAR_ALPHA || evaluatedAlphaY <= constants::SPECULAR_ALPHA) {
                     probabilityDensity = SampledSpectrum<Float>(1);
 
                     return SampledSpectrum<Float>();
@@ -332,16 +179,16 @@ namespace lambda {
 
                 bool reflect = dot(intersection.transformedNormal, vOut) > constants::GRAZING_COS;
 
-                SampledSpectrum<Complex> n0, n1;
+                SampledSpectrum<Complex> n0Evaluated, n1Evaluated;
 
                 for (int i = 0; i < (!collapsed ? constants::HERO_COUNT : 1); i++) {
                     Float lambda = rIn.getLambdas()[i];
 
-                    n0[i] = intersection.frontFacing ? (*fresnel.n0)[lambda] : (*fresnel.n1)[lambda];
-                    n1[i] = intersection.frontFacing ? (*fresnel.n1)[lambda] : (*fresnel.n0)[lambda];
+                    n0Evaluated[i] = intersection.frontFacing ? (*n0)[lambda] : (*n1)[lambda];
+                    n1Evaluated[i] = intersection.frontFacing ? (*n1)[lambda] : (*n0)[lambda];
                 }
 
-                if (n1[0].imag() > constants::ABSORPTIVE_EXTINCTION && (dot(intersection.transformedNormal, vIn) <= constants::GRAZING_COS || dot(intersection.transformedNormal, vOut) <= constants::GRAZING_COS)) {
+                if (n1Evaluated[0].imag() > constants::ABSORPTIVE_EXTINCTION && (dot(intersection.transformedNormal, vIn) <= constants::GRAZING_COS || dot(intersection.transformedNormal, vOut) <= constants::GRAZING_COS)) {
                     probabilityDensity = SampledSpectrum<Float>(1);
 
                     return SampledSpectrum<Float>();
@@ -352,22 +199,32 @@ namespace lambda {
                 Vector<Float, 3> vInLocal = Vector<Float, 3>(dot(vIn, intersection.transformedTangent), dot(vIn, bitangent), dot(vIn, intersection.transformedNormal));
                 Vector<Float, 3> vOutLocal = Vector<Float, 3>(dot(vOut, intersection.transformedTangent), dot(vOut, bitangent), dot(vOut, intersection.transformedNormal));
 
-                Float G1 = 1 / (1 + microfacetLambda(vInLocal, alphaX, alphaY));
+                auto microfacetLambda = [evaluatedAlphaX, evaluatedAlphaY](const Vector<Float, 3> & vLocal) {
+                    if (vLocal[2] <= constants::GRAZING_COS) return Float(0);
+
+                    Float x2 = vLocal[0] * vLocal[0] * (evaluatedAlphaX * evaluatedAlphaX);
+                    Float y2 = vLocal[1] * vLocal[1] * (evaluatedAlphaY * evaluatedAlphaY);
+                    Float z2 = vLocal[2] * vLocal[2];
+
+                    return Float(0.5) * (std::sqrt(1 + (x2 + y2) / z2) - 1);
+                };
+
+                Float G1 = 1 / (1 + microfacetLambda(vInLocal));
 
                 SampledSpectrum<Float> attenuation;
 
                 probabilityDensity = SampledSpectrum<Float>();
 
                 for (int i = 0; i < (!collapsed ? constants::HERO_COUNT : 1); i++) {
-                    if (!reflect && std::fabs(n0[i].real() - n1[i].real()) <= constants::DISPERSIVE_DELTA) {
+                    if (!reflect && std::fabs(n0Evaluated[i].real() - n1Evaluated[i].real()) <= constants::DISPERSIVE_DELTA) {
                         probabilityDensity[i] = std::fabs(dot(intersection.transformedNormal, vOut));
 
                         continue;
                     }
 
-                    bool absorptive = n1[i].imag() > constants::ABSORPTIVE_EXTINCTION;
+                    bool absorptive = n1Evaluated[i].imag() > constants::ABSORPTIVE_EXTINCTION;
 
-                    Float ratio = !reflect && !absorptive ? n0[i].real() / n1[i].real() : 1;
+                    Float ratio = !reflect && !absorptive ? n0Evaluated[i].real() / n1Evaluated[i].real() : 1;
 
                     Vector<Float, 3> halfVLocal = reflect ? vInLocal + vOutLocal : -(vInLocal * ratio + vOutLocal);
 
@@ -386,23 +243,23 @@ namespace lambda {
                     Float reflectance = 0;
                     Float transmittance = 0;
 
-                    fresnelReflectanceTransmittance(coating, intersection, n0[i], n1[i], cosTheta, rIn.getLambdas()[i], reflectance, transmittance);
+                    interface->fresnel(intersection, n0Evaluated[i], n1Evaluated[i], cosTheta, rIn.getLambdas()[i], reflectance, transmittance);
 
                     Vector<Float, 3> vOutLocalShadow(vOutLocal[0], vOutLocal[1], std::fabs(vOutLocal[2]));
 
                     Float D = 0;
 
                     if (halfVLocal[2] > constants::GRAZING_COS) {
-                        Float x2 = halfVLocal[0] * halfVLocal[0] / (alphaX * alphaX);
-                        Float y2 = halfVLocal[1] * halfVLocal[1] / (alphaY * alphaY);
+                        Float x2 = halfVLocal[0] * halfVLocal[0] / (evaluatedAlphaX * evaluatedAlphaX);
+                        Float y2 = halfVLocal[1] * halfVLocal[1] / (evaluatedAlphaY * evaluatedAlphaY);
                         Float z2 = halfVLocal[2] * halfVLocal[2];
 
                         Float denominator = x2 + y2 + z2;
 
-                        D = 1 / (constants::PI * alphaX * alphaY * denominator * denominator);
+                        D = 1 / (constants::PI * evaluatedAlphaX * evaluatedAlphaY * denominator * denominator);
                     }
 
-                    Float G2 = 1 / (1 + microfacetLambda(vInLocal, alphaX, alphaY) + microfacetLambda(vOutLocal, alphaX, alphaY));
+                    Float G2 = 1 / (1 + microfacetLambda(vInLocal) + microfacetLambda(vOutLocal));
 
                     if (reflect) {
                         probabilityDensity[i] = reflectance + transmittance > 0 ? reflectance / (reflectance + transmittance) * D * G1 / (4 * std::fabs(vInLocal[2])) : 0;
@@ -419,42 +276,22 @@ namespace lambda {
                 return attenuation;
             }
 
-            LAMBDA_DEVICE SampledSpectrum<Float> sampleDiffuse(const Intersection & intersection, Ray & r, SampledSpectrum<Float> & probabilityDensity, Float & radianceScale, bool & collapsed, Random & state) const {
-                SampledSpectrum<Float> lambdas = r.getLambdas();
-                SampledSpectrum<Float> shiftProbabilityDensity(1);
-
-                if (diffuse.fluorophore) lambdas = sampleLambdasDiffuse(intersection, lambdas, shiftProbabilityDensity, collapsed, state);
-
-                Ray rOut = Ray(intersection.transformedPoint + intersection.geometricNormal * intersection.pointError, utils::randomInHemisphere(intersection.transformedNormal, state), lambdas, r.getMedium());
-
-                radianceScale = 1;
-
-                SampledSpectrum<Float> attenuation = evaluateDiffuse(intersection, r, rOut, probabilityDensity, collapsed);
-
-                r = rOut;
-
-                if (!(probabilityDensity[0] > 0)) return SampledSpectrum<Float>();
-
-                for (int i = 0; i < (!collapsed ? constants::HERO_COUNT : 1); i++)
-                    if (!(shiftProbabilityDensity[i] > 0)) return SampledSpectrum<Float>();
-
-                return attenuation * dot(intersection.transformedNormal, r.getDirection()) / (probabilityDensity[0] * shiftProbabilityDensity);
-            }
-
-            LAMBDA_DEVICE SampledSpectrum<Float> sampleFresnel(const Material * coating, const Intersection & intersection, Ray & r, const Medium * medium1, SampledSpectrum<Float> & probabilityDensity, Float & radianceScale, bool & collapsed, Random & state) const {
+            template <typename T>
+            requires (std::is_same_v<T, FresnelMaterial> || std::is_same_v<T, CoatedMaterial>)
+            LAMBDA_DEVICE SampledSpectrum<Float> sample(const T * interface, const Intersection & intersection, Ray & r, MediumPointer medium1, SampledSpectrum<Float> & probabilityDensity, Float & radianceScale, bool & collapsed, Random & state) const {
                 Vector<Float, 3> normal = intersection.transformedNormal;
 
-                Float alphaX = fresnel.alphaX->evaluate(intersection);
-                Float alphaY = fresnel.alphaY->evaluate(intersection);
+                Float evaluatedAlphaX = alphaX.evaluate(intersection);
+                Float evaluatedAlphaY = alphaY.evaluate(intersection);
 
-                if (alphaX > constants::SPECULAR_ALPHA && alphaY > constants::SPECULAR_ALPHA) {
+                if (evaluatedAlphaX > constants::SPECULAR_ALPHA && evaluatedAlphaY > constants::SPECULAR_ALPHA) {
                     Vector<Float, 3> bitangent = cross(normal, intersection.transformedTangent);
 
                     Vector<Float, 3> v = -r.getDirection();
 
                     Vector<Float, 3> vLocal = Vector<Float, 3>(dot(v, intersection.transformedTangent), dot(v, bitangent), dot(v, normal));
 
-                    Vector<Float, 3> vh = normalize(Vector<Float, 3>(alphaX * vLocal[0], alphaY * vLocal[1], vLocal[2]));
+                    Vector<Float, 3> vh = normalize(Vector<Float, 3>(evaluatedAlphaX * vLocal[0], evaluatedAlphaY * vLocal[1], vLocal[2]));
 
                     Float lengthSquared = vh[0] * vh[0] + vh[1] * vh[1];
 
@@ -473,7 +310,7 @@ namespace lambda {
 
                     Vector<Float, 3> nh = t1Disk * t1 + t2Disk * t2 + std::sqrt(std::fmax(1 - t1Disk * t1Disk - t2Disk * t2Disk, Float(0))) * vh;
 
-                    Vector<Float, 3> nLocal = normalize(Vector<Float, 3>(alphaX * nh[0], alphaY * nh[1], std::fmax(nh[2], Float(0))));
+                    Vector<Float, 3> nLocal = normalize(Vector<Float, 3>(evaluatedAlphaX * nh[0], evaluatedAlphaY * nh[1], std::fmax(nh[2], Float(0))));
 
                     normal = nLocal[0] * intersection.transformedTangent + nLocal[1] * bitangent + nLocal[2] * normal;
                 }
@@ -482,21 +319,21 @@ namespace lambda {
 
                 bool collapse = false;
 
-                SampledSpectrum<Complex> n0, n1;
+                SampledSpectrum<Complex> n0Evaluated, n1Evaluated;
 
                 for (int i = 0; i < (!collapsed ? constants::HERO_COUNT : 1); i++) {
                     Float lambda = r.getLambdas()[i];
 
-                    n0[i] = intersection.frontFacing ? (*fresnel.n0)[lambda] : (*fresnel.n1)[lambda];
-                    n1[i] = intersection.frontFacing ? (*fresnel.n1)[lambda] : (*fresnel.n0)[lambda];
+                    n0Evaluated[i] = intersection.frontFacing ? (*n0)[lambda] : (*n1)[lambda];
+                    n1Evaluated[i] = intersection.frontFacing ? (*n1)[lambda] : (*n0)[lambda];
 
-                    if (n1[i].imag() <= constants::ABSORPTIVE_EXTINCTION && (std::fabs(n0[i].real() - n0[0].real()) > constants::DISPERSIVE_DELTA || std::fabs(n1[i].real() - n1[0].real()) > constants::DISPERSIVE_DELTA)) collapse = true;
+                    if (n1Evaluated[i].imag() <= constants::ABSORPTIVE_EXTINCTION && (std::fabs(n0Evaluated[i].real() - n0Evaluated[0].real()) > constants::DISPERSIVE_DELTA || std::fabs(n1Evaluated[i].real() - n1Evaluated[0].real()) > constants::DISPERSIVE_DELTA)) collapse = true;
                 }
 
                 Float reflectance = 0;
                 Float transmittance = 0;
 
-                fresnelReflectanceTransmittance(coating, intersection, n0[0], n1[0], cosTheta, r.getLambdas()[0], reflectance, transmittance);
+                interface->fresnel(intersection, n0Evaluated[0], n1Evaluated[0], cosTheta, r.getLambdas()[0], reflectance, transmittance);
 
                 if (!(reflectance + transmittance > 0)) {
                     probabilityDensity = SampledSpectrum<Float>(1);
@@ -506,13 +343,13 @@ namespace lambda {
                 }
 
                 bool reflect = utils::randomFloat(state) * (reflectance + transmittance) < reflectance;
-                bool absorptive = n1[0].imag() > constants::ABSORPTIVE_EXTINCTION;
+                bool absorptive = n1Evaluated[0].imag() > constants::ABSORPTIVE_EXTINCTION;
 
-                Float ratio = !reflect && !absorptive ? n0[0].real() / n1[0].real() : 1;
+                Float ratio = !reflect && !absorptive ? n0Evaluated[0].real() / n1Evaluated[0].real() : 1;
 
                 Vector<Float, 3> direction = reflect ? utils::reflected(r.getDirection(), normal) : utils::refracted(r.getDirection(), normal, ratio);
 
-                if ((alphaX > constants::SPECULAR_ALPHA && alphaY > constants::SPECULAR_ALPHA) && (reflect ? dot(intersection.transformedNormal, direction) <= constants::GRAZING_COS : dot(intersection.transformedNormal, direction) >= -constants::GRAZING_COS)) {
+                if ((evaluatedAlphaX > constants::SPECULAR_ALPHA && evaluatedAlphaY > constants::SPECULAR_ALPHA) && (reflect ? dot(intersection.transformedNormal, direction) <= constants::GRAZING_COS : dot(intersection.transformedNormal, direction) >= -constants::GRAZING_COS)) {
                     probabilityDensity = SampledSpectrum<Float>(1);
                     radianceScale = 1;
 
@@ -535,8 +372,8 @@ namespace lambda {
 
                 SampledSpectrum<Float> attenuation;
 
-                if ((alphaX > constants::SPECULAR_ALPHA && alphaY > constants::SPECULAR_ALPHA) && (reflect || std::fabs(n0[0].real() - n1[0].real()) > constants::DISPERSIVE_DELTA)) {
-                    attenuation = evaluateFresnel(coating, intersection, r, rOut, probabilityDensity, collapsed);
+                if ((evaluatedAlphaX > constants::SPECULAR_ALPHA && evaluatedAlphaY > constants::SPECULAR_ALPHA) && (reflect || std::fabs(n0Evaluated[0].real() - n1Evaluated[0].real()) > constants::DISPERSIVE_DELTA)) {
+                    attenuation = evaluate(interface, intersection, r, rOut, probabilityDensity, collapsed);
 
                     if (!(probabilityDensity[0] > 0)) attenuation = SampledSpectrum<Float>();
                     else attenuation *= std::fabs(dot(intersection.transformedNormal, rOut.getDirection())) / probabilityDensity[0];
@@ -544,11 +381,11 @@ namespace lambda {
                 else
                     for (int i = 0; i < (!collapsed ? constants::HERO_COUNT : 1); i++) {
                         if (i > 0) {
-                            fresnelReflectanceTransmittance(coating, intersection, n0[i], n1[i], cosTheta, r.getLambdas()[i], reflectance, transmittance);
+                            interface->fresnel(intersection, n0Evaluated[i], n1Evaluated[i], cosTheta, r.getLambdas()[i], reflectance, transmittance);
 
-                            absorptive = n1[i].imag() > constants::ABSORPTIVE_EXTINCTION;
+                            absorptive = n1Evaluated[i].imag() > constants::ABSORPTIVE_EXTINCTION;
 
-                            ratio = !reflect && !absorptive ? n0[i].real() / n1[i].real() : 1;
+                            ratio = !reflect && !absorptive ? n0Evaluated[i].real() / n1Evaluated[i].real() : 1;
                         }
 
                         if (reflect) {
@@ -565,35 +402,149 @@ namespace lambda {
 
                 return attenuation;
             }
-
-            LAMBDA_DEVICE static Matrix<Complex, 2> interfaceMatrixS(const Complex & n1, const Complex & n2, const Complex & cos1, const Complex & cos2) {
-                Complex r = (n1 * cos1 - n2 * cos2) / (n1 * cos1 + n2 * cos2);
-
-                Matrix<Complex, 2> interfaceMatrix(Complex(1), r, r, Complex(1));
-
-                interfaceMatrix /= Complex(2) * n1 * cos1 / (n1 * cos1 + n2 * cos2);
-
-                return interfaceMatrix;
-            }
-
-            LAMBDA_DEVICE static Matrix<Complex, 2> interfaceMatrixP(const Complex & n1, const Complex & n2, const Complex & cos1, const Complex & cos2) {
-                Complex r = (n2 * cos1 - n1 * cos2) / (n2 * cos1 + n1 * cos2);
-
-                Matrix<Complex, 2> interfaceMatrix(Complex(1), r, r, Complex(1));
-
-                interfaceMatrix /= Complex(2) * n1 * cos1 / (n2 * cos1 + n1 * cos2);
-
-                return interfaceMatrix;
-            }
-
-            LAMBDA_DEVICE static Float microfacetLambda(const Vector<Float, 3> & vLocal, Float alphaX, Float alphaY) {
-                if (vLocal[2] <= constants::GRAZING_COS) return 0;
-
-                Float x2 = vLocal[0] * vLocal[0] * (alphaX * alphaX);
-                Float y2 = vLocal[1] * vLocal[1] * (alphaY * alphaY);
-                Float z2 = vLocal[2] * vLocal[2];
-
-                return Float(0.5) * (std::sqrt(1 + (x2 + y2) / z2) - 1);
-            }
     };
+
+    class CoatedMaterial {
+        public:
+            CoatedMaterial() : numLayers(0), n(nullptr), d(nullptr), substrate(nullptr) {}
+
+            CoatedMaterial(int _numLayers, LinearSpectrum<Complex> ** _n, ScalarTexturePointer * _d, FresnelMaterial * _substrate) : numLayers(_numLayers), n(_n), d(_d), substrate(_substrate) {}
+
+            LAMBDA_DEVICE bool isSpecular(const Intersection & intersection) const { return substrate->isSpecular(intersection); }
+
+            LAMBDA_DEVICE SampledSpectrum<Float> sampleLambdas(const Intersection &, const SampledSpectrum<Float> & lambdas, SampledSpectrum<Float> &, bool, Random &) const { return lambdas; }
+
+            LAMBDA_DEVICE SampledSpectrum<Float> evaluate(const Intersection & intersection, const Ray & rIn, const Ray & rOut, SampledSpectrum<Float> & probabilityDensity, bool collapsed) const { return substrate->evaluate(this, intersection, rIn, rOut, probabilityDensity, collapsed); }
+
+            LAMBDA_DEVICE SampledSpectrum<Float> sample(const Intersection & intersection, Ray & r, MediumPointer medium1, SampledSpectrum<Float> & probabilityDensity, Float & radianceScale, bool & collapsed, Random & state) const { return substrate->sample(this, intersection, r, medium1, probabilityDensity, radianceScale, collapsed, state); }
+
+            LAMBDA_DEVICE void fresnel(const Intersection & intersection, const Complex & nI, const Complex & nT, Float cosThetaI, Float lambda, Float & reflectance, Float & transmittance) const {
+                bool absorptive = nT.imag() > constants::ABSORPTIVE_EXTINCTION;
+
+                Complex cosThetaT = Complex(0);
+
+                int jOffset = intersection.frontFacing ? 0 : numLayers - 1;
+                int jSign = intersection.frontFacing ? 1 : -1;
+
+                Complex n0 = nI;
+                Complex n1 = (*n[jOffset])[lambda];
+
+                Complex nSinThetaSquared = nI * nI * (1 - cosThetaI * cosThetaI);
+
+                Complex cosCurrent = cosThetaI;
+                Complex sinNext = nSinThetaSquared / (n1 * n1);
+                Complex cosNext = sqrt(1 - sinNext);
+
+                auto interfaceS = [&]() {
+                    Complex r = (n0 * cosCurrent - n1 * cosNext) / (n0 * cosCurrent + n1 * cosNext);
+
+                    Matrix<Complex, 2> interface(Complex(1), r, r, Complex(1));
+
+                    interface /= Complex(2) * n0 * cosCurrent / (n0 * cosCurrent + n1 * cosNext);
+
+                    return interface;
+                };
+
+                auto interfaceP = [&]() {
+                    Complex r = (n1 * cosCurrent - n0 * cosNext) / (n1 * cosCurrent + n0 * cosNext);
+
+                    Matrix<Complex, 2> interface(Complex(1), r, r, Complex(1));
+
+                    interface /= Complex(2) * n0 * cosCurrent / (n1 * cosCurrent + n0 * cosNext);
+
+                    return interface;
+                };
+
+                Matrix<Complex, 2> matrices[2];
+
+                matrices[0] = interfaceS();
+                matrices[1] = interfaceP();
+
+                for (int i = 0; i < numLayers; i++) {
+                    n0 = (*n[jOffset + jSign * i])[lambda];
+                    n1 = i == numLayers - 1 ? nT : (*n[jOffset + jSign * (i + 1)])[lambda];
+
+                    cosCurrent = cosNext;
+                    sinNext = nSinThetaSquared / (n1 * n1);
+                    cosNext = sqrt(1 - sinNext);
+
+                    Complex phi = n0 * 2 * constants::PI / lambda * d[jOffset + jSign * i].evaluate(intersection) * cosCurrent;
+
+                    Matrix<Complex, 2> propagation = Matrix<Complex, 2>(exp(Complex(0, -1) * phi), Complex(0), Complex(0), exp(Complex(0, 1) * phi));
+
+                    matrices[0] *= propagation * interfaceS();
+                    matrices[1] *= propagation * interfaceP();
+                }
+
+                cosThetaT = cosNext;
+
+                Float R_s = abs(matrices[0](1, 0) / matrices[0](0, 0));
+                Float R_p = abs(matrices[1](1, 0) / matrices[1](0, 0));
+
+                Float T_s = 0;
+                Float T_p = 0;
+
+                if (!absorptive) {
+                    T_s = abs(1 / matrices[0](0, 0));
+                    T_p = abs(1 / matrices[1](0, 0));
+                }
+
+                R_s *= R_s;
+                R_p *= R_p;
+
+                reflectance = Float(0.5) * (R_s + R_p);
+
+                if (!absorptive) {
+                    Float factor = (nT.real() * cosThetaT.real()) / (nI.real() * cosThetaI);
+
+                    T_s *= T_s * factor;
+                    T_p *= T_p * factor;
+
+                    transmittance = Float(0.5) * (T_s + T_p);
+                }
+                else transmittance = 0;
+            }
+
+        private:
+            int numLayers;
+            LinearSpectrum<Complex> ** n;
+            ScalarTexturePointer * d;
+            FresnelMaterial * substrate;
+    };
+
+    class EmissiveMaterial {
+        public:
+            EmissiveMaterial() {}
+
+            EmissiveMaterial(SpectrumTexturePointer _emission) : emission(_emission) {}
+
+            LAMBDA_HOST_DEVICE Float getAverage() const { return emission.getAverage(); }
+
+            LAMBDA_DEVICE bool isSpecular(const Intersection &) const { return false; }
+
+            LAMBDA_DEVICE SampledSpectrum<Float> sampleLambdas(const Intersection &, const SampledSpectrum<Float> & lambdas, SampledSpectrum<Float> &, bool, Random &) const { return lambdas; }
+
+            LAMBDA_DEVICE SampledSpectrum<Float> evaluate(const Intersection & intersection, const Ray & rIn, const Ray &, SampledSpectrum<Float> &, bool collapsed) const { return evaluate(intersection, rIn, collapsed); }
+
+            LAMBDA_DEVICE SampledSpectrum<Float> evaluate(const Intersection & intersection, const Ray & r, bool collapsed) const {
+                SampledSpectrum<Float> evaluatedEmission;
+
+                for (int i = 0; i < (!collapsed ? constants::HERO_COUNT : 1); i++) evaluatedEmission[i] = emission.evaluate(intersection, r.getLambdas()[i]);
+
+                return evaluatedEmission;
+            }
+
+            LAMBDA_DEVICE SampledSpectrum<Float> sample(const Intersection &, Ray &, MediumPointer, SampledSpectrum<Float> &, Float &, bool &, Random &) const { return SampledSpectrum<Float>(); }
+
+        private:
+            SpectrumTexturePointer emission;
+    };
+
+    LAMBDA_DEVICE inline bool MaterialPointer::isSpecular(const Intersection & intersection) const { return dispatchDevice([&](auto * material) { return material->isSpecular(intersection); }); }
+
+    LAMBDA_DEVICE inline SampledSpectrum<Float> MaterialPointer::sampleLambdas(const Intersection & intersection, const SampledSpectrum<Float> & lambdas, SampledSpectrum<Float> & probabilityDensity, bool collapsed, Random & state) const { return dispatchDevice([&](auto * material) { return material->sampleLambdas(intersection, lambdas, probabilityDensity, collapsed, state); }); }
+
+    LAMBDA_DEVICE inline SampledSpectrum<Float> MaterialPointer::evaluate(const Intersection & intersection, const Ray & rIn, const Ray & rOut, SampledSpectrum<Float> & probabilityDensity, bool collapsed) const { return dispatchDevice([&](auto * material) { return material->evaluate(intersection, rIn, rOut, probabilityDensity, collapsed); }); }
+
+    LAMBDA_DEVICE inline SampledSpectrum<Float> MaterialPointer::sample(const Intersection & intersection, Ray & r, MediumPointer medium1, SampledSpectrum<Float> & probabilityDensity, Float & radianceScale, bool & collapsed, Random & state) const { return dispatchDevice([&](auto * material) { return material->sample(intersection, r, medium1, probabilityDensity, radianceScale, collapsed, state); }); }
 }

@@ -75,6 +75,14 @@ namespace lambda {
             EXPECT_NEAR(sumSquared / 20000 - mean * mean, Float(1) / 12, 5 * std::sqrt((Float(1) / 80 - Float(1) / 144) / 20000));
         }
 
+        TEST(RandomTest, MatchesPCG32Reference) {
+            Random state(42, 54);
+
+            EXPECT_EQ(state.next(), Float(0xa15c02) / Float(1 << 24));
+            EXPECT_EQ(state.next(), Float(0x7b47f4) / Float(1 << 24));
+            EXPECT_EQ(state.next(), Float(0xba1d33) / Float(1 << 24));
+        }
+
         TEST(ComplexTest, DefaultsToZero) {
             Complex c;
 
@@ -108,15 +116,15 @@ namespace lambda {
         TEST(ComplexTest, Multiplication) {
             Complex c = Complex(1, 2) * Complex(3, 4);
 
-            EXPECT_NEAR(c.real(), -5, constants::TEST_TOLERANCE);
-            EXPECT_NEAR(c.imag(), 10, constants::TEST_TOLERANCE);
+            EXPECT_NEAR(c.real(), -5, tolerances::STANDARD);
+            EXPECT_NEAR(c.imag(), 10, tolerances::STANDARD);
         }
 
         TEST(ComplexTest, Division) {
             Complex c = Complex(-5, 10) / Complex(3, 4);
 
-            EXPECT_NEAR(c.real(), 1, constants::TEST_TOLERANCE);
-            EXPECT_NEAR(c.imag(), 2, constants::TEST_TOLERANCE);
+            EXPECT_NEAR(c.real(), 1, tolerances::STANDARD);
+            EXPECT_NEAR(c.imag(), 2, tolerances::STANDARD);
         }
 
         TEST(ComplexTest, DivisionInvertsMultiplication) {
@@ -125,8 +133,8 @@ namespace lambda {
 
             Complex c = a * b / b;
 
-            EXPECT_NEAR(c.real(), a.real(), constants::TEST_TOLERANCE);
-            EXPECT_NEAR(c.imag(), a.imag(), constants::TEST_TOLERANCE);
+            EXPECT_NEAR(c.real(), a.real(), tolerances::STANDARD);
+            EXPECT_NEAR(c.imag(), a.imag(), tolerances::STANDARD);
         }
 
         TEST(ComplexTest, CompoundAssignment) {
@@ -146,42 +154,42 @@ namespace lambda {
 
             c /= Complex(0, 1);
 
-            EXPECT_NEAR(c.real(), 3, constants::TEST_TOLERANCE);
-            EXPECT_NEAR(c.imag(), 5, constants::TEST_TOLERANCE);
+            EXPECT_NEAR(c.real(), 3, tolerances::STANDARD);
+            EXPECT_NEAR(c.imag(), 5, tolerances::STANDARD);
         }
 
         TEST(ComplexTest, Magnitude) {
-            EXPECT_NEAR(abs(Complex(3, 4)), 5, constants::TEST_TOLERANCE);
-            EXPECT_NEAR(abs(Complex(0, -2)), 2, constants::TEST_TOLERANCE);
+            EXPECT_NEAR(abs(Complex(3, 4)), 5, tolerances::STANDARD);
+            EXPECT_NEAR(abs(Complex(0, -2)), 2, tolerances::STANDARD);
             EXPECT_EQ(abs(Complex(0, 0)), 0);
         }
 
         TEST(ComplexTest, ExponentialOfImaginaryIsOnUnitCircle) {
             Complex c = exp(Complex(0, constants::PI));
 
-            EXPECT_NEAR(c.real(), -1, constants::TEST_TOLERANCE);
-            EXPECT_NEAR(c.imag(), 0, constants::TEST_TOLERANCE);
+            EXPECT_NEAR(c.real(), -1, tolerances::STANDARD);
+            EXPECT_NEAR(c.imag(), 0, tolerances::STANDARD);
         }
 
         TEST(ComplexTest, ExponentialOfRealMatchesScalar) {
             Complex c = exp(Complex(Float(1.5), 0));
 
-            EXPECT_NEAR(c.real(), std::exp(Float(1.5)), constants::TEST_TOLERANCE);
-            EXPECT_NEAR(c.imag(), 0, constants::TEST_TOLERANCE);
+            EXPECT_NEAR(c.real(), std::exp(Float(1.5)), tolerances::STANDARD);
+            EXPECT_NEAR(c.imag(), 0, tolerances::STANDARD);
         }
 
         TEST(ComplexTest, SquareRootOfNegativeReal) {
             Complex c = sqrt(Complex(-1, 0));
 
-            EXPECT_NEAR(c.real(), 0, constants::TEST_TOLERANCE);
-            EXPECT_NEAR(c.imag(), 1, constants::TEST_TOLERANCE);
+            EXPECT_NEAR(c.real(), 0, tolerances::STANDARD);
+            EXPECT_NEAR(c.imag(), 1, tolerances::STANDARD);
         }
 
         TEST(ComplexTest, SquareRootOfPositiveReal) {
             Complex c = sqrt(Complex(4, 0));
 
-            EXPECT_NEAR(c.real(), 2, constants::TEST_TOLERANCE);
-            EXPECT_NEAR(c.imag(), 0, constants::TEST_TOLERANCE);
+            EXPECT_NEAR(c.real(), 2, tolerances::STANDARD);
+            EXPECT_NEAR(c.imag(), 0, tolerances::STANDARD);
         }
 
         TEST(ComplexTest, SquareRootOfZero) {
@@ -189,14 +197,14 @@ namespace lambda {
         }
 
         TEST(ComplexTest, SquareRootUsesPrincipalBranch) {
-            Complex values[4] = { Complex(3, 4), Complex(-3, 4), Complex(-3, -4), Complex(3, -4) };
-            Complex expected[4] = { Complex(2, 1), Complex(1, 2), Complex(1, -2), Complex(2, -1) };
+            Complex values[4] = {Complex(3, 4), Complex(-3, 4), Complex(-3, -4), Complex(3, -4)};
+            Complex expected[4] = {Complex(2, 1), Complex(1, 2), Complex(1, -2), Complex(2, -1)};
 
             for (int i = 0; i < 4; i++) {
                 Complex c = sqrt(values[i]);
 
-                EXPECT_NEAR(c.real(), expected[i].real(), constants::TEST_TOLERANCE);
-                EXPECT_NEAR(c.imag(), expected[i].imag(), constants::TEST_TOLERANCE);
+                EXPECT_NEAR(c.real(), expected[i].real(), tolerances::STANDARD);
+                EXPECT_NEAR(c.imag(), expected[i].imag(), tolerances::STANDARD);
             }
         }
 
@@ -214,14 +222,6 @@ namespace lambda {
         TEST(ComplexTest, ComponentwiseMinimumAndMaximum) {
             EXPECT_EQ(fmin(Complex(1, 5), Complex(3, 2)), Complex(1, 2));
             EXPECT_EQ(fmax(Complex(1, 5), Complex(3, 2)), Complex(3, 5));
-        }
-
-        TEST(RandomTest, MatchesPCG32Reference) {
-            Random state(42, 54);
-
-            EXPECT_EQ(state.next(), Float(0xa15c02) / Float(1 << 24));
-            EXPECT_EQ(state.next(), Float(0x7b47f4) / Float(1 << 24));
-            EXPECT_EQ(state.next(), Float(0xba1d33) / Float(1 << 24));
         }
 
         class VectorTest : public GeometryTest {};
@@ -264,7 +264,7 @@ namespace lambda {
         }
 
         TEST_F(VectorTest, ConstructsFromPointer) {
-            Float values[3] = { 4, 5, 6 };
+            Float values[3] = {4, 5, 6};
 
             Vector<Float, 3> v(values);
 
@@ -454,7 +454,7 @@ namespace lambda {
         }
 
         TEST_F(MatrixTest, ConstructsFromArray) {
-            Float values[2][2] = { { 1, 2 }, { 3, 4 } };
+            Float values[2][2] = {{1, 2}, {3, 4} };
 
             expectEqual(Matrix<Float, 2>(values), Matrix<Float, 2>(1, 2, 3, 4));
         }
@@ -758,20 +758,20 @@ namespace lambda {
         TEST_F(RayTest, DefaultPointsUpWithoutMedium) {
             Ray r;
 
-            expectEqual(r.getOrigin(), Vector<Float, 3>(0, 0, 0));
+            expectEqual(r.getOrigin(), Vector<Float, 3>());
             expectEqual(r.getDirection(), Vector<Float, 3>(0, 1, 0));
             EXPECT_EQ(r.getMedium(), nullptr);
         }
 
         TEST_F(RayTest, StoresConstructorArguments) {
-            Medium medium;
+            MediumPointer medium = allocator.make(HomogeneousMedium());
 
-            Ray r(Vector<Float, 3>(1, 2, 3), Vector<Float, 3>(0, 0, 1), SampledSpectrum<Float>(550), &medium);
+            Ray r(Vector<Float, 3>(1, 2, 3), Vector<Float, 3>(0, 0, 1), SampledSpectrum<Float>(550), medium);
 
             expectEqual(r.getOrigin(), Vector<Float, 3>(1, 2, 3));
             expectEqual(r.getDirection(), Vector<Float, 3>(0, 0, 1));
             EXPECT_EQ(r.getLambdas(), SampledSpectrum<Float>(550));
-            EXPECT_EQ(r.getMedium(), &medium);
+            EXPECT_EQ(r.getMedium(), medium);
         }
 
         TEST_F(RayTest, AtAdvancesAlongDirection) {
@@ -796,7 +796,7 @@ namespace lambda {
         }
 
         TEST_F(TransformTest, TranslationMovesPointsButNotVectors) {
-            Transform transform(Vector<Float, 3>(1, 2, 3), Vector<Float, 3>(0, 0, 0), Vector<Float, 3>(1, 1, 1));
+            Transform transform(Vector<Float, 3>(1, 2, 3), Vector<Float, 3>(), Vector<Float, 3>(1, 1, 1));
 
             expectEqual(transform.pointToWorld(Vector<Float, 3>(1, 1, 1)), Vector<Float, 3>(2, 3, 4));
             expectEqual(transform.vectorToWorld(Vector<Float, 3>(1, 1, 1)), Vector<Float, 3>(1, 1, 1));
@@ -804,7 +804,7 @@ namespace lambda {
         }
 
         TEST_F(TransformTest, ScaleStretchesAxes) {
-            Transform transform(Vector<Float, 3>(0, 0, 0), Vector<Float, 3>(0, 0, 0), Vector<Float, 3>(2, 3, 4));
+            Transform transform(Vector<Float, 3>(), Vector<Float, 3>(), Vector<Float, 3>(2, 3, 4));
 
             expectEqual(transform.pointToWorld(Vector<Float, 3>(1, 1, 1)), Vector<Float, 3>(2, 3, 4));
 
@@ -825,9 +825,9 @@ namespace lambda {
         }
 
         TEST_F(TransformTest, RotationAboutEachAxis) {
-            Transform x(Vector<Float, 3>(0, 0, 0), Vector<Float, 3>(constants::PI / 2, 0, 0), Vector<Float, 3>(1, 1, 1));
-            Transform y(Vector<Float, 3>(0, 0, 0), Vector<Float, 3>(0, constants::PI / 2, 0), Vector<Float, 3>(1, 1, 1));
-            Transform z(Vector<Float, 3>(0, 0, 0), Vector<Float, 3>(0, 0, constants::PI / 2), Vector<Float, 3>(1, 1, 1));
+            Transform x(Vector<Float, 3>(), Vector<Float, 3>(constants::PI / 2, 0, 0), Vector<Float, 3>(1, 1, 1));
+            Transform y(Vector<Float, 3>(), Vector<Float, 3>(0, constants::PI / 2, 0), Vector<Float, 3>(1, 1, 1));
+            Transform z(Vector<Float, 3>(), Vector<Float, 3>(0, 0, constants::PI / 2), Vector<Float, 3>(1, 1, 1));
 
             Vector<Float, 3> rx = x.vectorToWorld(Vector<Float, 3>(0, 1, 0));
             Vector<Float, 3> ry = y.vectorToWorld(Vector<Float, 3>(1, 0, 0));
@@ -843,7 +843,7 @@ namespace lambda {
         }
 
         TEST_F(TransformTest, RotationAppliesXThenYThenZ) {
-            Transform transform(Vector<Float, 3>(0, 0, 0), Vector<Float, 3>(constants::PI / 2, constants::PI / 2, 0), Vector<Float, 3>(1, 1, 1));
+            Transform transform(Vector<Float, 3>(), Vector<Float, 3>(constants::PI / 2, constants::PI / 2, 0), Vector<Float, 3>(1, 1, 1));
 
             Vector<Float, 3> v = transform.vectorToWorld(Vector<Float, 3>(0, 1, 0));
 
@@ -891,16 +891,16 @@ namespace lambda {
         }
 
         TEST_F(TransformTest, RayToLocalTransformsGeometryAndKeepsPayload) {
-            Medium medium;
+            MediumPointer medium = allocator.make(HomogeneousMedium());
 
             Transform transform(Vector<Float, 3>(1, 2, 3), Vector<Float, 3>(0, 0, constants::PI / 2), Vector<Float, 3>(2, 2, 2));
 
-            Ray world(Vector<Float, 3>(3, 4, 5), Vector<Float, 3>(0, 1, 0), SampledSpectrum<Float>(550), &medium);
+            Ray world(Vector<Float, 3>(3, 4, 5), Vector<Float, 3>(0, 1, 0), SampledSpectrum<Float>(550), medium);
 
             Ray local = transform.rayToLocal(world);
 
             EXPECT_EQ(local.getLambdas(), world.getLambdas());
-            EXPECT_EQ(local.getMedium(), &medium);
+            EXPECT_EQ(local.getMedium(), medium);
 
             for (Float t = 0; t < 3; t += 1) {
                 Vector<Float, 3> expected = transform.pointToLocal(world.at(t));
@@ -912,8 +912,8 @@ namespace lambda {
         TEST(SpectrumTest, LinearInterpolatesBetweenSamples) {
             Allocator allocator;
 
-            Float lambdas[3] = { 400, 500, 700 };
-            Float values[3] = { 1, 3, 2 };
+            Float lambdas[3] = {400, 500, 700};
+            Float values[3] = {1, 3, 2};
 
             LinearSpectrum<Float> spectrum(3, lambdas, values);
 
@@ -927,8 +927,8 @@ namespace lambda {
         TEST(SpectrumTest, LinearIsZeroOutsideRange) {
             Allocator allocator;
 
-            Float lambdas[2] = { 400, 500 };
-            Float values[2] = { 1, 3 };
+            Float lambdas[2] = {400, 500};
+            Float values[2] = {1, 3};
 
             LinearSpectrum<Float> spectrum(2, lambdas, values);
 
@@ -941,8 +941,8 @@ namespace lambda {
         TEST(SpectrumTest, LinearContainsIsInclusive) {
             Allocator allocator;
 
-            Float lambdas[2] = { 400, 500 };
-            Float values[2] = { 1, 3 };
+            Float lambdas[2] = {400, 500};
+            Float values[2] = {1, 3};
 
             LinearSpectrum<Float> spectrum(2, lambdas, values);
 
@@ -981,8 +981,8 @@ namespace lambda {
         TEST(SpectrumTest, LinearMinimumMaximumAndAverage) {
             Allocator allocator;
 
-            Float lambdas[3] = { 400, 500, 700 };
-            Float values[3] = { 1, 3, 2 };
+            Float lambdas[3] = {400, 500, 700};
+            Float values[3] = {1, 3, 2};
 
             LinearSpectrum<Float> spectrum(3, lambdas, values);
 
@@ -994,8 +994,8 @@ namespace lambda {
         TEST(SpectrumTest, LinearAverageOfConstantIsConstant) {
             Allocator allocator;
 
-            Float lambdas[4] = { 400, 450, 600, 700 };
-            Float values[4] = { 2, 2, 2, 2 };
+            Float lambdas[4] = {400, 450, 600, 700};
+            Float values[4] = {2, 2, 2, 2};
 
             LinearSpectrum<Float> spectrum(4, lambdas, values);
 
@@ -1013,8 +1013,8 @@ namespace lambda {
         TEST(SpectrumTest, LinearComplexInterpolatesComponents) {
             Allocator allocator;
 
-            Float lambdas[2] = { 400, 600 };
-            Complex values[2] = { Complex(1, 0), Complex(2, 4) };
+            Float lambdas[2] = {400, 600};
+            Complex values[2] = {Complex(1, 0), Complex(2, 4)};
 
             LinearSpectrum<Complex> spectrum(2, lambdas, values);
 
@@ -1029,8 +1029,8 @@ namespace lambda {
         TEST(SpectrumTest, LinearComplexMinimumAndMaximumAreComponentwise) {
             Allocator allocator;
 
-            Float lambdas[3] = { 400, 500, 600 };
-            Complex values[3] = { Complex(1, 5), Complex(3, 2), Complex(2, 4) };
+            Float lambdas[3] = {400, 500, 600};
+            Complex values[3] = {Complex(1, 5), Complex(3, 2), Complex(2, 4)};
 
             LinearSpectrum<Complex> spectrum(3, lambdas, values);
 

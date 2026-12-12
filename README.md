@@ -35,15 +35,15 @@ Render <space> <width> <height> <samples> <depth> <lambdaMin> <lambdaMax> <seed>
 Texture <name> scalar constant <value>
 Texture <name> scalar scale <texture1> <texture2>
 Texture <name> scalar mix <texture1> <texture2> <factor>
-Texture <name> scalar checker <value1> <value2> <uScale> <vScale> <uOffset> <vOffset>
+Texture <name> scalar checker <texture1> <texture2> <uScale> <vScale> <uOffset> <vOffset>
 Texture <name> scalar perlin <frequency> <roughness> <octaves>
 Texture <name> scalar worley <frequency> <roughness> <octaves>
 Texture <name> scalar image <file> <uScale> <vScale> <uOffset> <vOffset>
 Texture <name> spectrum constant (value)
+Texture <name> spectrum scalar <texture>
 Texture <name> spectrum scale <texture1> <texture2>
 Texture <name> spectrum mix <texture1> <texture2> <factor>
-Texture <name> spectrum checker (value1) (value2) <uScale> <vScale> <uOffset> <vOffset>
-Texture <name> spectrum scalar <texture>
+Texture <name> spectrum checker <texture1> <texture2> <uScale> <vScale> <uOffset> <vOffset>
 Texture <name> spectrum image <file> <uScale> <vScale> <uOffset> <vOffset>
 ```
 
@@ -71,8 +71,8 @@ The same `name` can be used for consecutive object declarations. `material` is t
 Object <name> sphere <material> <medium0> <medium1> <radius>
 Object <name> disk <material> <medium0> <medium1> <radius>
 Object <name> cylinder <material> <medium0> <medium1> <radius> <height>
-Object <name> tri <material> <medium0> <medium1> [(vertices)] [(normals)] [(textureCoordinates)] [(faces)]
-Object <name> tri <material> <medium0> <medium1> <file>
+Object <name> triangle <material> <medium0> <medium1> [(vertices)] [(normals)] [(textureCoordinates)] [(faces)]
+Object <name> triangle <material> <medium0> <medium1> <file>
 Object <name> patch <material> <medium0> <medium1> [(vertices)] [(normals)] [(textureCoordinates)] [(faces)]
 Object <name> patch <material> <medium0> <medium1> <file>
 ```

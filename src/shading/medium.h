@@ -6,97 +6,39 @@
 #include "geometry/intersection.h"
 #include "math/ray.h"
 #include "math/spectrum.h"
+#include "pointer/medium.h"
 #include "shading/fluorophore.h"
 
 namespace lambda {
-    class Medium {
+    class HomogeneousMedium {
         public:
-            Medium() : type(Type::HOMOGENEOUS) {}
+            HomogeneousMedium() : sigmaA(nullptr), sigmaS(nullptr), g(0), fluorophore(nullptr) {}
 
-            static Medium makeHomogeneous(LinearSpectrum<Float> * sigmaA, LinearSpectrum<Float> * sigmaS, Float g, Fluorophore * f) {
-                Medium medium;
-
-                medium.type = Type::HOMOGENEOUS;
-                medium.homogeneous.sigmaA = sigmaA;
-                medium.homogeneous.sigmaS = sigmaS;
-                medium.homogeneous.g = g;
-                medium.homogeneous.fluorophore = f;
-
-                return medium;
-            }
+            HomogeneousMedium(LinearSpectrum<Float> * _sigmaA, LinearSpectrum<Float> * _sigmaS, Float _g, Fluorophore * _fluorophore) : sigmaA(_sigmaA), sigmaS(_sigmaS), g(_g), fluorophore(_fluorophore) {}
 
             LAMBDA_DEVICE SampledSpectrum<Float> sampleLambdas(const SampledSpectrum<Float> & lambdas, SampledSpectrum<Float> & probabilityDensity, bool collapsed, Random & state) const {
-                switch (type) {
-                    case Type::HOMOGENEOUS: return sampleLambdasHomogeneous(lambdas, probabilityDensity, collapsed, state);
-                }
-
-                return lambdas;
-            }
-
-            LAMBDA_DEVICE SampledSpectrum<Float> transmittance(const Intersection & intersection, const Ray & r, bool collapsed) const {
-                switch (type) {
-                    case Type::HOMOGENEOUS: return transmittanceHomogeneous(intersection, r, collapsed);
-                }
-
-                return SampledSpectrum<Float>();
-            }
-
-            LAMBDA_DEVICE SampledSpectrum<Float> sampleDistance(Intersection & intersection, const Ray & r, SampledSpectrum<Float> & probabilityDensity, bool collapsed, Random & state) const {
-                switch (type) {
-                    case Type::HOMOGENEOUS: return sampleDistanceHomogeneous(intersection, r, probabilityDensity, collapsed, state);
-                }
-
-                return SampledSpectrum<Float>();
-            }
-
-            LAMBDA_DEVICE SampledSpectrum<Float> evaluate(const Ray & rIn, const Ray & rOut, SampledSpectrum<Float> & probabilityDensity, bool collapsed) const {
-                switch (type) {
-                    case Type::HOMOGENEOUS: return evaluateHomogeneous(rIn, rOut, probabilityDensity, collapsed);
-                }
-
-                return SampledSpectrum<Float>();
-            }
-
-            LAMBDA_DEVICE SampledSpectrum<Float> sample(const Intersection & intersection, Ray & r, SampledSpectrum<Float> & probabilityDensity, bool collapsed, Random & state) const {
-                switch (type) {
-                    case Type::HOMOGENEOUS: return sampleHomogeneous(intersection, r, probabilityDensity, collapsed, state);
-                }
-
-                return SampledSpectrum<Float>();
-            }
-
-        private:
-            enum class Type { HOMOGENEOUS };
-
-            Type type;
-
-            union {
-                struct { LinearSpectrum<Float> * sigmaA, * sigmaS; Float g; Fluorophore * fluorophore; } homogeneous;
-            };
-
-            LAMBDA_DEVICE SampledSpectrum<Float> sampleLambdasHomogeneous(const SampledSpectrum<Float> & lambdas, SampledSpectrum<Float> & probabilityDensity, bool collapsed, Random & state) const {
-                if (!homogeneous.fluorophore) return lambdas;
+                if (!fluorophore) return lambdas;
 
                 SampledSpectrum<Float> lambdasExcitation = lambdas;
 
                 for (int i = 0; i < (!collapsed ? constants::HERO_COUNT : 1); i++) {
                     Float lambdaEmission = lambdas[i];
 
-                    lambdasExcitation[i] = homogeneous.fluorophore->sample(lambdaEmission, (*homogeneous.sigmaS)[lambdaEmission], probabilityDensity[i], state);
+                    lambdasExcitation[i] = fluorophore->sample(lambdaEmission, (*sigmaS)[lambdaEmission], probabilityDensity[i], state);
                 }
 
                 return lambdasExcitation;
             }
 
-            LAMBDA_DEVICE SampledSpectrum<Float> transmittanceHomogeneous(const Intersection & intersection, const Ray & r, bool collapsed) const {
+            LAMBDA_DEVICE SampledSpectrum<Float> transmittance(const Intersection & intersection, const Ray & r, bool collapsed) const {
                 SampledSpectrum<Float> attenuation;
 
                 for (int i = 0; i < (!collapsed ? constants::HERO_COUNT : 1); i++) {
                     Float lambda = r.getLambdas()[i];
 
-                    Float sigmaT = (*homogeneous.sigmaA)[lambda] + (*homogeneous.sigmaS)[lambda];
+                    Float sigmaT = (*sigmaA)[lambda] + (*sigmaS)[lambda];
 
-                    if (homogeneous.fluorophore) sigmaT += homogeneous.fluorophore->outShift(lambda);
+                    if (fluorophore) sigmaT += fluorophore->outShift(lambda);
 
                     if (intersection.t >= constants::MAX) attenuation[i] = sigmaT > 0 ? 0 : 1;
                     else attenuation[i] = std::exp(-intersection.t * sigmaT);
@@ -105,18 +47,18 @@ namespace lambda {
                 return attenuation;
             }
 
-            LAMBDA_DEVICE SampledSpectrum<Float> sampleDistanceHomogeneous(Intersection & intersection, const Ray & r, SampledSpectrum<Float> & probabilityDensity, bool collapsed, Random & state) const {
-                SampledSpectrum<Float> sigmaS, sigmaT;
+            LAMBDA_DEVICE SampledSpectrum<Float> sampleDistance(Intersection & intersection, const Ray & r, SampledSpectrum<Float> & probabilityDensity, bool collapsed, Random & state) const {
+                SampledSpectrum<Float> evaluatedSigmaS, evaluatedSigmaT;
 
                 for (int i = 0; i < (!collapsed ? constants::HERO_COUNT : 1); i++) {
                     Float lambda = r.getLambdas()[i];
 
-                    sigmaS[i] = (*homogeneous.sigmaS)[lambda];
-                    sigmaT[i] = (*homogeneous.sigmaA)[lambda] + sigmaS[i];
+                    evaluatedSigmaS[i] = (*sigmaS)[lambda];
+                    evaluatedSigmaT[i] = (*sigmaA)[lambda] + evaluatedSigmaS[i];
 
-                    if (homogeneous.fluorophore) {
-                        sigmaS[i] += homogeneous.fluorophore->inShift(lambda);
-                        sigmaT[i] += homogeneous.fluorophore->outShift(lambda);
+                    if (fluorophore) {
+                        evaluatedSigmaS[i] += fluorophore->inShift(lambda);
+                        evaluatedSigmaT[i] += fluorophore->outShift(lambda);
                     }
                 }
 
@@ -125,15 +67,15 @@ namespace lambda {
                 Float t = constants::MAX;
 
                 if (d >= constants::MAX) {
-                    if (sigmaT[0] > 0) t = -std::log(1 - u) / sigmaT[0];
+                    if (evaluatedSigmaT[0] > 0) t = -std::log(1 - u) / evaluatedSigmaT[0];
                 }
-                else if (!(sigmaS[0] > 0)) t = d;
-                else if (sigmaT[0] > 0) {
-                    Float factor = 1 - u * (1 + (sigmaT[0] / sigmaS[0] - 1) * std::exp(-d * sigmaT[0]));
+                else if (!(evaluatedSigmaS[0] > 0)) t = d;
+                else if (evaluatedSigmaT[0] > 0) {
+                    Float factor = 1 - u * (1 + (evaluatedSigmaT[0] / evaluatedSigmaS[0] - 1) * std::exp(-d * evaluatedSigmaT[0]));
 
-                    t = factor > 0 ? -std::log(factor) / sigmaT[0] : d;
+                    t = factor > 0 ? -std::log(factor) / evaluatedSigmaT[0] : d;
                 }
-                else t = u * (d * sigmaS[0] + 1) / sigmaS[0];
+                else t = u * (d * evaluatedSigmaS[0] + 1) / evaluatedSigmaS[0];
 
                 bool isSurface = t >= d;
 
@@ -146,28 +88,27 @@ namespace lambda {
                     intersection.isSurface = false;
                 }
 
-                for (int i = 0; i < (!collapsed ? constants::HERO_COUNT : 1); i++) {
-                    if (d >= constants::MAX) probabilityDensity[i] = !isSurface ? sigmaT[i] * std::exp(-t * sigmaT[i]) : 1;
+                for (int i = 0; i < (!collapsed ? constants::HERO_COUNT : 1); i++)
+                    if (d >= constants::MAX) probabilityDensity[i] = !isSurface ? evaluatedSigmaT[i] * std::exp(-t * evaluatedSigmaT[i]) : 1;
                     else {
-                        Float weight = sigmaT[i] > 0 ? (sigmaS[i] + (sigmaT[i] - sigmaS[i]) * std::exp(-d * sigmaT[i])) / sigmaT[i] : d * sigmaS[i] + 1;
+                        Float weight = evaluatedSigmaT[i] > 0 ? (evaluatedSigmaS[i] + (evaluatedSigmaT[i] - evaluatedSigmaS[i]) * std::exp(-d * evaluatedSigmaT[i])) / evaluatedSigmaT[i] : d * evaluatedSigmaS[i] + 1;
 
-                        probabilityDensity[i] = weight > 0 ? (!isSurface ? sigmaS[i] * std::exp(-t * sigmaT[i]) : std::exp(-d * sigmaT[i])) / weight : 0;
+                        probabilityDensity[i] = weight > 0 ? (!isSurface ? evaluatedSigmaS[i] * std::exp(-t * evaluatedSigmaT[i]) : std::exp(-d * evaluatedSigmaT[i])) / weight : 0;
                     }
-                }
 
                 if (!(probabilityDensity[0] > 0)) return SampledSpectrum<Float>();
 
-                return transmittanceHomogeneous(intersection, r, collapsed) / probabilityDensity[0];
+                return transmittance(intersection, r, collapsed) / probabilityDensity[0];
             }
 
-            LAMBDA_DEVICE SampledSpectrum<Float> evaluateHomogeneous(const Ray & rIn, const Ray & rOut, SampledSpectrum<Float> & probabilityDensity, bool collapsed) const {
-                if (std::fabs(homogeneous.g) <= constants::ISOTROPIC_G) probabilityDensity = SampledSpectrum<Float>(1 / (4 * constants::PI));
+            LAMBDA_DEVICE SampledSpectrum<Float> evaluate(const Ray & rIn, const Ray & rOut, SampledSpectrum<Float> & probabilityDensity, bool collapsed) const {
+                if (std::fabs(g) <= constants::ISOTROPIC_G) probabilityDensity = SampledSpectrum<Float>(1 / (4 * constants::PI));
                 else {
                     Float c = dot(-rIn.getDirection(), rOut.getDirection());
 
-                    Float d = homogeneous.g >= 0 ? (1 - homogeneous.g) * (1 - homogeneous.g) + 2 * homogeneous.g * (1 + c) : (1 + homogeneous.g) * (1 + homogeneous.g) - 2 * homogeneous.g * (1 - c);
+                    Float d = g >= 0 ? (1 - g) * (1 - g) + 2 * g * (1 + c) : (1 + g) * (1 + g) - 2 * g * (1 - c);
 
-                    probabilityDensity = SampledSpectrum<Float>((1 - homogeneous.g * homogeneous.g) / (4 * constants::PI * d * std::sqrt(d)));
+                    probabilityDensity = SampledSpectrum<Float>((1 - g * g) / (4 * constants::PI * d * std::sqrt(d)));
                 }
 
                 SampledSpectrum<Float> attenuation;
@@ -176,24 +117,24 @@ namespace lambda {
                     Float lambdaExcitation = rOut.getLambdas()[i];
                     Float lambdaEmission = rIn.getLambdas()[i];
 
-                    Float sigmaS = (*homogeneous.sigmaS)[lambdaEmission];
+                    Float evaluatedSigmaS = (*sigmaS)[lambdaEmission];
 
-                    attenuation[i] = homogeneous.fluorophore ? homogeneous.fluorophore->evaluate(lambdaExcitation, lambdaEmission, sigmaS) : sigmaS;
+                    attenuation[i] = fluorophore ? fluorophore->evaluate(lambdaExcitation, lambdaEmission, evaluatedSigmaS) : evaluatedSigmaS;
                 }
 
                 return attenuation * probabilityDensity;
             }
 
-            LAMBDA_DEVICE SampledSpectrum<Float> sampleHomogeneous(const Intersection & intersection, Ray & r, SampledSpectrum<Float> & probabilityDensity, bool collapsed, Random & state) const {
+            LAMBDA_DEVICE SampledSpectrum<Float> sample(const Intersection & intersection, Ray & r, SampledSpectrum<Float> & probabilityDensity, bool collapsed, Random & state) const {
                 Float cosTheta = 0;
 
-                if (std::fabs(homogeneous.g) <= constants::ISOTROPIC_G) cosTheta = 1 - 2 * utils::randomFloat(state);
+                if (std::fabs(g) <= constants::ISOTROPIC_G) cosTheta = 1 - 2 * utils::randomFloat(state);
                 else {
-                    Float g2 = homogeneous.g * homogeneous.g;
+                    Float g2 = g * g;
 
-                    Float term = (1 - g2) / (1 - homogeneous.g + 2 * homogeneous.g * utils::randomFloat(state));
+                    Float term = (1 - g2) / (1 - g + 2 * g * utils::randomFloat(state));
 
-                    cosTheta = -(1 + g2 - term * term) / (2 * homogeneous.g);
+                    cosTheta = -(1 + g2 - term * term) / (2 * g);
                 }
 
                 Float sinTheta = std::sqrt(std::fmax(Float(0), 1 - cosTheta * cosTheta));
@@ -210,11 +151,11 @@ namespace lambda {
                 SampledSpectrum<Float> lambdas = r.getLambdas();
                 SampledSpectrum<Float> shiftProbabilityDensity(1);
 
-                lambdas = sampleLambdasHomogeneous(lambdas, shiftProbabilityDensity, collapsed, state);
+                lambdas = sampleLambdas(lambdas, shiftProbabilityDensity, collapsed, state);
 
                 Ray rOut(intersection.transformedPoint, direction, lambdas, r.getMedium());
 
-                SampledSpectrum<Float> attenuation = evaluateHomogeneous(r, rOut, probabilityDensity, collapsed);
+                SampledSpectrum<Float> attenuation = evaluate(r, rOut, probabilityDensity, collapsed);
 
                 r = rOut;
 
@@ -225,5 +166,20 @@ namespace lambda {
 
                 return attenuation / (probabilityDensity[0] * shiftProbabilityDensity);
             }
+
+        private:
+            LinearSpectrum<Float> * sigmaA, * sigmaS;
+            Float g;
+            Fluorophore * fluorophore;
     };
+
+    LAMBDA_DEVICE inline SampledSpectrum<Float> MediumPointer::sampleLambdas(const SampledSpectrum<Float> & lambdas, SampledSpectrum<Float> & probabilityDensity, bool collapsed, Random & state) const { return dispatchDevice([&](auto * medium) { return medium->sampleLambdas(lambdas, probabilityDensity, collapsed, state); }); }
+
+    LAMBDA_DEVICE inline SampledSpectrum<Float> MediumPointer::transmittance(const Intersection & intersection, const Ray & r, bool collapsed) const { return dispatchDevice([&](auto * medium) { return medium->transmittance(intersection, r, collapsed); }); }
+
+    LAMBDA_DEVICE inline SampledSpectrum<Float> MediumPointer::sampleDistance(Intersection & intersection, const Ray & r, SampledSpectrum<Float> & probabilityDensity, bool collapsed, Random & state) const { return dispatchDevice([&](auto * medium) { return medium->sampleDistance(intersection, r, probabilityDensity, collapsed, state); }); }
+
+    LAMBDA_DEVICE inline SampledSpectrum<Float> MediumPointer::evaluate(const Ray & rIn, const Ray & rOut, SampledSpectrum<Float> & probabilityDensity, bool collapsed) const { return dispatchDevice([&](auto * medium) { return medium->evaluate(rIn, rOut, probabilityDensity, collapsed); }); }
+
+    LAMBDA_DEVICE inline SampledSpectrum<Float> MediumPointer::sample(const Intersection & intersection, Ray & r, SampledSpectrum<Float> & probabilityDensity, bool collapsed, Random & state) const { return dispatchDevice([&](auto * medium) { return medium->sample(intersection, r, probabilityDensity, collapsed, state); }); }
 }

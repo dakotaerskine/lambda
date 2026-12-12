@@ -43,11 +43,13 @@ namespace lambda {
 
                 for (int j = 0; j < film->getHeight(); j++)
                     for (int i = 0; i < film->getWidth(); i++) {
-                        Vector<Float, 3> color = ColorSpace::sRGB()->toRGB(film->getPixel(i, j));
+                        Vector<Float, 3> color = ColorSpace::sRGB()->toRGB((*film)(i, j));
 
-                        pixels[(j * film->getWidth() + i) * 3 + 0] = quantize(utils::sRGBEncode(utils::clamp(color[0], Float(0), Float(1))), state);
-                        pixels[(j * film->getWidth() + i) * 3 + 1] = quantize(utils::sRGBEncode(utils::clamp(color[1], Float(0), Float(1))), state);
-                        pixels[(j * film->getWidth() + i) * 3 + 2] = quantize(utils::sRGBEncode(utils::clamp(color[2], Float(0), Float(1))), state);
+                        for (int k = 0; k < 3; k++) {
+                            Float dither = utils::randomFloat(state) - Float(0.5);
+
+                            pixels[(j * film->getWidth() + i) * 3 + k] = uint8_t(utils::clamp(int(std::round(utils::sRGBEncode(utils::clamp(color[k], Float(0), Float(1))) * 255 + dither)), 0, 255));
+                        }
                     }
 
                 if (!stbi_write_png(output.c_str(), film->getWidth(), film->getHeight(), 3, pixels.data(), film->getWidth() * 3)) throw FileError(output, "failed to write file");
@@ -62,11 +64,9 @@ namespace lambda {
 
                 for (int j = film->getHeight() - 1; j >= 0; j--)
                     for (int i = 0; i < film->getWidth(); i++) {
-                        Vector<float, 3> color = film->getSpace()->toRGB(film->getPixel(i, j));
+                        Vector<float, 3> color = film->getSpace()->toRGB((*film)(i, j));
 
-                        outputFile.write(reinterpret_cast<const char *>(&color[0]), sizeof(float));
-                        outputFile.write(reinterpret_cast<const char *>(&color[1]), sizeof(float));
-                        outputFile.write(reinterpret_cast<const char *>(&color[2]), sizeof(float));
+                        for (int k = 0; k < 3; k++) outputFile.write(reinterpret_cast<const char *>(&color[k]), sizeof(float));
                     }
 
                 outputFile.close();
@@ -85,27 +85,24 @@ namespace lambda {
                 image.width = film->getWidth();
                 image.height = film->getHeight();
 
-                std::vector<float> channelB(image.width * image.height);
-                std::vector<float> channelG(image.width * image.height);
-                std::vector<float> channelR(image.width * image.height);
+                std::vector<float> images(image.width * image.height * 3);
 
                 for (int j = 0; j < image.height; j++)
                     for (int i = 0; i < image.width; i++) {
-                        Vector<float, 3> color = film->getSpace()->toRGB(film->getPixel(i, j));
+                        Vector<float, 3> color = film->getSpace()->toRGB((*film)(i, j));
 
-                        channelR[j * image.width + i] = std::fmin(color[0], float(65504));
-                        channelG[j * image.width + i] = std::fmin(color[1], float(65504));
-                        channelB[j * image.width + i] = std::fmin(color[2], float(65504));
+                        for (int k = 0; k < 3; k++) images[image.width * image.height * k + j * image.width + i] = std::fmin(color[k], float(65504));
                     }
 
-                float * pointers[3] = {channelB.data(), channelG.data(), channelR.data()};
+                float * imagePointers[3] = {images.data() + image.width * image.height * 2, images.data() + image.width * image.height, images.data()};
 
-                image.images = reinterpret_cast<unsigned char **>(pointers);
+                image.images = reinterpret_cast<unsigned char **>(imagePointers);
 
                 std::vector<EXRChannelInfo> channels(3);
 
                 header.num_channels = 3;
                 header.channels = channels.data();
+
                 strncpy(header.channels[0].name, "B", 255);
                 strncpy(header.channels[1].name, "G", 255);
                 strncpy(header.channels[2].name, "R", 255);
@@ -131,14 +128,14 @@ namespace lambda {
 
                 float worldToCamera[16];
 
-                Matrix<Float, 4> worldToCameraMatrix = integrator->getCamera()->getWorldToCamera();
+                Matrix<Float, 4> worldToCameraMatrix = integrator->getCamera().getWorldToCamera();
 
                 for (int i = 0; i < 4; i++)
                     for (int j = 0; j < 4; j++) worldToCamera[i * 4 + j] = float(worldToCameraMatrix(j, i));
 
                 float worldToNDC[16];
 
-                Matrix<Float, 4> worldToNDCMatrix = integrator->getCamera()->getWorldToNDC();
+                Matrix<Float, 4> worldToNDCMatrix = integrator->getCamera().getWorldToNDC();
 
                 for (int i = 0; i < 4; i++)
                     for (int j = 0; j < 4; j++) worldToNDC[i * 4 + j] = float(worldToNDCMatrix(j, i));
@@ -152,14 +149,26 @@ namespace lambda {
 
                 unsigned char * bytes = bytesVector.data();
 
-                writeEXRAttribute(header, 0, "software", "string", software.c_str(), int(std::ssize(software)), bytes);
-                writeEXRAttribute(header, 1, "chromaticities", "chromaticities", chromaticities, 8, bytes);
-                writeEXRAttribute(header, 2, "worldToCamera", "m44f", worldToCamera, 16, bytes);
-                writeEXRAttribute(header, 3, "worldToNDC", "m44f", worldToNDC, 16, bytes);
-                writeEXRAttribute(header, 4, "samplesPerPixel", "int", &samplesPerPixel, 1, bytes);
-                writeEXRAttribute(header, 5, "renderTimeSeconds", "float", &renderTimeSeconds, 1, bytes);
-                writeEXRAttribute(header, 6, "lambdaMin", "float", &lambdaMin, 1, bytes);
-                writeEXRAttribute(header, 7, "lambdaMax", "float", &lambdaMax, 1, bytes);
+                auto writeAttribute = [&]<typename T>(int index, const std::string & name, const std::string & type, const T * value, int size) {
+                    int totalSize = sizeof(T) * size;
+
+                    strncpy(header.custom_attributes[index].name, name.c_str(), 255);
+                    strncpy(header.custom_attributes[index].type, type.c_str(), 255);
+                    header.custom_attributes[index].size = totalSize;
+                    header.custom_attributes[index].value = bytes;
+                    memcpy(header.custom_attributes[index].value, value, totalSize);
+
+                    bytes += totalSize;
+                };
+
+                writeAttribute(0, "software", "string", software.c_str(), int(std::ssize(software)));
+                writeAttribute(1, "chromaticities", "chromaticities", chromaticities, 8);
+                writeAttribute(2, "worldToCamera", "m44f", worldToCamera, 16);
+                writeAttribute(3, "worldToNDC", "m44f", worldToNDC, 16);
+                writeAttribute(4, "samplesPerPixel", "int", &samplesPerPixel, 1);
+                writeAttribute(5, "renderTimeSeconds", "float", &renderTimeSeconds, 1);
+                writeAttribute(6, "lambdaMin", "float", &lambdaMin, 1);
+                writeAttribute(7, "lambdaMax", "float", &lambdaMax, 1);
 
                 const char * error = nullptr;
 
@@ -170,25 +179,6 @@ namespace lambda {
 
                     throw FileError(output, "failed to open file" + errorMessage);
                 }
-            }
-
-            static uint8_t quantize(Float value, Random & state) {
-                Float dither = utils::randomFloat(state) - Float(0.5);
-
-                return uint8_t(utils::clamp(int(std::round(value * 255 + dither)), 0, 255));
-            }
-
-            template <typename T>
-            static void writeEXRAttribute(EXRHeader & header, int index, const std::string & name, const std::string & type, const T * value, int size, unsigned char * & bytes) {
-                int totalSize = sizeof(T) * size;
-
-                strncpy(header.custom_attributes[index].name, name.c_str(), 255);
-                strncpy(header.custom_attributes[index].type, type.c_str(), 255);
-                header.custom_attributes[index].size = totalSize;
-                header.custom_attributes[index].value = bytes;
-                memcpy(header.custom_attributes[index].value, value, totalSize);
-
-                bytes += totalSize;
             }
     };
 }

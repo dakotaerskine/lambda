@@ -101,13 +101,15 @@ if(LAMBDA_TEST)
 
     add_executable(lambda_test ${LAMBDA_TEST_SOURCES} "${LAMBDA_GTEST_DIRECTORY}/src/gtest-all.cc" "${LAMBDA_GTEST_DIRECTORY}/src/gtest_main.cc")
 
+    add_dependencies(lambda_test lambda)
+
     target_link_libraries(lambda_test PRIVATE lambda_common Threads::Threads)
 
     target_include_directories(lambda_test SYSTEM PRIVATE "${LAMBDA_GTEST_DIRECTORY}/include" "${LAMBDA_GTEST_DIRECTORY}")
 
     target_compile_definitions(lambda_test PRIVATE ${LAMBDA_DEFINITIONS})
 
-    target_compile_options(lambda_test PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -g)
+    target_compile_options(lambda_test PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -fno-var-tracking-assignments -g)
 
     target_link_options(lambda_test PRIVATE -fsanitize=address,undefined)
 

@@ -33,10 +33,8 @@ namespace lambda {
 
             static const ColorSpace * ACES2065() { return aces2065; }
 
-            ColorSpace() : illum(nullptr), upsamplingScale(nullptr), upsamplingLUT(nullptr) { for (int i = 0; i < 8; i++) chromaticities[i] = 0; }
-
-            ColorSpace(const double _chromaticities[8], const double * _illum = nullptr, float * _upsamplingScale = nullptr, float (* _upsamplingLUT)[constants::UPSAMPLING_RESOLUTION][constants::UPSAMPLING_RESOLUTION][constants::UPSAMPLING_RESOLUTION][3] = nullptr) : illum(_illum), upsamplingScale(_upsamplingScale), upsamplingLUT(_upsamplingLUT) {
-                for (int i = 0; i < 8; i++) chromaticities[i] = _chromaticities[i];
+            ColorSpace(const double _chromaticities[8] = nullptr, const double * _illum = nullptr) : illum(_illum), upsamplingScale(nullptr), upsamplingTable(nullptr) {
+                for (int i = 0; i < 8; i++) chromaticities[i] = _chromaticities ? _chromaticities[i] : 0;
 
                 double xr = chromaticities[0] / chromaticities[1];
                 double yr = 1;
@@ -59,6 +57,11 @@ namespace lambda {
 
                 toXYZMatrix = Matrix<double, 3>(sr * xr, sg * xg, sb * xb, sr * yr, sg * yg, sb * yb, sr * zr, sg * zg, sb * zb);
                 toRGBMatrix = inverse(toXYZMatrix);
+            }
+
+            ColorSpace(const double _chromaticities[8], const double * _illum, float * _upsamplingScale, Vector<float, 3> (* _upsamplingTable)[constants::UPSAMPLING_RESOLUTION][constants::UPSAMPLING_RESOLUTION][constants::UPSAMPLING_RESOLUTION]) : ColorSpace(_chromaticities, _illum) {
+                upsamplingScale = _upsamplingScale;
+                upsamplingTable = _upsamplingTable;
             }
 
             double chromaticity(int i) const { return chromaticities[i]; }
@@ -85,12 +88,19 @@ namespace lambda {
             Vector<double, 3> toLab(const Vector<double, 3> & color, const Vector<double, 3> & whitepoint) const {
                 Vector<double, 3> xyz = toXYZ(color);
 
-                return Vector<double, 3>(116 * transformLab(xyz[1] / whitepoint[1]) - 16, 500 * (transformLab(xyz[0] / whitepoint[0]) - transformLab(xyz[1] / whitepoint[1])), 200 * (transformLab(xyz[1] / whitepoint[1]) - transformLab(xyz[2] / whitepoint[2])));
+                auto transform = [](double t) {
+                    double delta = 6.0 / 29;
+
+                    if (t > delta * delta * delta) return std::cbrt(t);
+                    else return t / (delta * delta * 3) + 4.0 / 29;
+                };
+
+                return Vector<double, 3>(116 * transform(xyz[1] / whitepoint[1]) - 16, 500 * (transform(xyz[0] / whitepoint[0]) - transform(xyz[1] / whitepoint[1])), 200 * (transform(xyz[1] / whitepoint[1]) - transform(xyz[2] / whitepoint[2])));
             }
 
             double illuminant(int lambda) const { return illum && lambda >= constants::CIE_LAMBDA_MIN && lambda <= constants::CIE_LAMBDA_MAX ? illum[lambda - constants::CIE_LAMBDA_MIN] : 0; }
 
-            bool hasUpsampling() const { return upsamplingScale && upsamplingLUT; }
+            bool hasUpsampling() const { return upsamplingScale && upsamplingTable; }
 
             static Matrix<double, 3> bradfordAdaptation(const ColorSpace & source, const ColorSpace & target) {
                 Matrix<double, 3> bradford(constants::BRADFORD);
@@ -111,7 +121,7 @@ namespace lambda {
             }
 
             LAMBDA_DEVICE Vector<Float, 3> upsample(const Vector<Float, 3> & color) const {
-                if (!upsamplingScale || !upsamplingLUT) return Vector<Float, 3>();
+                if (!upsamplingScale || !upsamplingTable) return Vector<Float, 3>();
 
                 Float r = utils::clamp(color[0], Float(0), Float(1));
                 Float g = utils::clamp(color[1], Float(0), Float(1));
@@ -140,7 +150,7 @@ namespace lambda {
                     z = r;
                 }
 
-                if (x <= constants::BLACK_LEVEL) return Vector<Float, 3>(upsamplingLUT[caseIndex][0][0][0]);
+                if (x <= constants::BLACK_LEVEL) return upsamplingTable[caseIndex][0][0][0];
 
                 Float gridScale = (constants::UPSAMPLING_RESOLUTION - 1) / x;
 
@@ -175,18 +185,16 @@ namespace lambda {
 
                 Vector<Float, 3> coefficients;
 
-                for (int j = 0; j < 3; j++) {
-                    Float c000 = upsamplingLUT[caseIndex][x0][y0][z0][j];
-                    Float c100 = upsamplingLUT[caseIndex][x1][y0][z0][j];
-                    Float c010 = upsamplingLUT[caseIndex][x0][y1][z0][j];
-                    Float c110 = upsamplingLUT[caseIndex][x1][y1][z0][j];
-                    Float c001 = upsamplingLUT[caseIndex][x0][y0][z1][j];
-                    Float c101 = upsamplingLUT[caseIndex][x1][y0][z1][j];
-                    Float c011 = upsamplingLUT[caseIndex][x0][y1][z1][j];
-                    Float c111 = upsamplingLUT[caseIndex][x1][y1][z1][j];
+                Vector<Float, 3> c000 = upsamplingTable[caseIndex][x0][y0][z0];
+                Vector<Float, 3> c100 = upsamplingTable[caseIndex][x1][y0][z0];
+                Vector<Float, 3> c010 = upsamplingTable[caseIndex][x0][y1][z0];
+                Vector<Float, 3> c110 = upsamplingTable[caseIndex][x1][y1][z0];
+                Vector<Float, 3> c001 = upsamplingTable[caseIndex][x0][y0][z1];
+                Vector<Float, 3> c101 = upsamplingTable[caseIndex][x1][y0][z1];
+                Vector<Float, 3> c011 = upsamplingTable[caseIndex][x0][y1][z1];
+                Vector<Float, 3> c111 = upsamplingTable[caseIndex][x1][y1][z1];
 
-                    coefficients[j] = utils::interpolate(utils::interpolate(utils::interpolate(c000, c100, tx), utils::interpolate(c010, c110, tx), ty), utils::interpolate(utils::interpolate(c001, c101, tx), utils::interpolate(c011, c111, tx), ty), tz);
-                }
+                coefficients = utils::interpolate(utils::interpolate(utils::interpolate(c000, c100, tx), utils::interpolate(c010, c110, tx), ty), utils::interpolate(utils::interpolate(c001, c101, tx), utils::interpolate(c011, c111, tx), ty), tz);
 
                 return coefficients;
             }
@@ -200,30 +208,23 @@ namespace lambda {
             Matrix<double, 3> toXYZMatrix, toRGBMatrix;
             const double * illum;
             float * upsamplingScale;
-            float (* upsamplingLUT)[constants::UPSAMPLING_RESOLUTION][constants::UPSAMPLING_RESOLUTION][constants::UPSAMPLING_RESOLUTION][3];
+            Vector<float, 3> (* upsamplingTable)[constants::UPSAMPLING_RESOLUTION][constants::UPSAMPLING_RESOLUTION][constants::UPSAMPLING_RESOLUTION];
 
             static ColorSpace * initialize([[maybe_unused]] Allocator & allocator, const double chromaticities[8], const double * illuminant, [[maybe_unused]] const std::string & file) {
                 float * upsamplingScale = nullptr;
-                float (* upsamplingLUT)[constants::UPSAMPLING_RESOLUTION][constants::UPSAMPLING_RESOLUTION][constants::UPSAMPLING_RESOLUTION][3] = nullptr;
+                Vector<float, 3> (* upsamplingTable)[constants::UPSAMPLING_RESOLUTION][constants::UPSAMPLING_RESOLUTION][constants::UPSAMPLING_RESOLUTION] = nullptr;
 
                 #if LAMBDA_UPSAMPLING
                     upsamplingScale = allocator.allocate<float>(constants::UPSAMPLING_RESOLUTION);
-                    upsamplingLUT = allocator.allocate<float[constants::UPSAMPLING_RESOLUTION][constants::UPSAMPLING_RESOLUTION][constants::UPSAMPLING_RESOLUTION][3]>(3);
+                    upsamplingTable = allocator.allocate<Vector<float, 3>[constants::UPSAMPLING_RESOLUTION][constants::UPSAMPLING_RESOLUTION][constants::UPSAMPLING_RESOLUTION]>(3);
 
-                    if (!Loader::loadUpsampling(file, upsamplingScale, upsamplingLUT)) {
+                    if (!Loader::loadUpsampling(file, upsamplingScale, upsamplingTable)) {
                         upsamplingScale = nullptr;
-                        upsamplingLUT = nullptr;
+                        upsamplingTable = nullptr;
                     }
                 #endif
 
-                return allocator.make(ColorSpace(chromaticities, illuminant, upsamplingScale, upsamplingLUT));
-            }
-
-            static double transformLab(double t) {
-                double delta = 6.0 / 29;
-
-                if (t > delta * delta * delta) return std::cbrt(t);
-                else return t / (delta * delta * 3) + 4.0 / 29;
+                return allocator.make(ColorSpace(chromaticities, illuminant, upsamplingScale, upsamplingTable));
             }
     };
 }

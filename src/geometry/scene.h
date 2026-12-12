@@ -11,15 +11,13 @@
 #include "math/spectrum.h"
 
 namespace lambda {
-    class Material;
-    class ScalarTexture;
-    class SpectrumTexture;
-
     class Scene {
         public:
-            Scene(BVHNode<Instance> * _node = nullptr, BVHNode<Instance> * _lightNode = nullptr, Background * _backgrounds = nullptr, int _numBackgrounds = 0) : node(_node), lightNode(_lightNode), numBackgrounds(_numBackgrounds), backgrounds(_backgrounds) {}
+            Scene() : node(nullptr), lightNode(nullptr), numBackgrounds(0), backgrounds(nullptr) {}
 
-            LAMBDA_DEVICE const Background * getBackground(int i) const { return backgrounds + i; }
+            Scene(BVHNode<Instance *> * _node, BVHNode<Instance *> * _lightNode, BackgroundPointer * _backgrounds, int _numBackgrounds) : node(_node), lightNode(_lightNode), numBackgrounds(_numBackgrounds), backgrounds(_backgrounds) {}
+
+            LAMBDA_DEVICE const BackgroundPointer * getBackground(int i) const { return backgrounds + i; }
 
             LAMBDA_DEVICE int getNumBackgrounds() const { return numBackgrounds; }
 
@@ -45,12 +43,12 @@ namespace lambda {
                 if (!instance) {
                     Float density = 0;
 
-                    for (int i = 0; i < numBackgrounds; i++) density += backgrounds[i].probabilityDensity(direction) * backgrounds[i].getPower() / totalPower;
+                    for (int i = 0; i < numBackgrounds; i++) density += backgrounds[i].getProbabilityDensity(direction) * backgrounds[i].getPower() / totalPower;
 
                     return density;
                 }
 
-                return instance->probabilityDensity(objectIndex, point, direction) * instance->getPower(objectIndex) / totalPower;
+                return instance->getProbabilityDensity(objectIndex, point, direction) * instance->getPower(objectIndex) / totalPower;
             }
 
             LAMBDA_DEVICE Vector<Float, 3> sampleLight(const Vector<Float, 3> & point, Float & probabilityDensity, const Instance * & instance, int & objectIndex, Random & state) const {
@@ -83,11 +81,11 @@ namespace lambda {
                     targetPower -= backgroundPower;
                 }
 
-                const BVHNode<Instance> * current = lightNode;
+                const BVHNode<Instance *> * current = lightNode;
 
                 while (!current->isLeaf()) {
-                    const BVHNode<Instance> * left = current + 1;
-                    const BVHNode<Instance> * right = current + current->getCount();
+                    const BVHNode<Instance *> * left = current + 1;
+                    const BVHNode<Instance *> * right = current + current->getCount();
 
                     Float leftPower = left->getPower();
 
@@ -117,16 +115,16 @@ namespace lambda {
             }
 
         private:
-            BVHNode<Instance> * node;
-            BVHNode<Instance> * lightNode;
+            BVHNode<Instance *> * node;
+            BVHNode<Instance *> * lightNode;
             int numBackgrounds;
-            Background * backgrounds;
+            BackgroundPointer * backgrounds;
 
             template <bool occluded>
             LAMBDA_DEVICE bool hit(Intersection & intersection, const Ray & r, const Instance * occludedInstance, int occludedObjectIndex) const {
                 if (!node) return false;
 
-                const BVHNode<Instance> * stack[constants::BVH_MAX_DEPTH + 1];
+                const BVHNode<Instance *> * stack[constants::BVH_MAX_DEPTH + 1];
                 int stackSize = 0;
                 stack[stackSize++] = node;
 
@@ -137,7 +135,7 @@ namespace lambda {
                         if (!occludedInstance->intersect(occludedObjectIndex, intersection, r)) return true;
 
                 while (stackSize > 0) {
-                    const BVHNode<Instance> * current = stack[--stackSize];
+                    const BVHNode<Instance *> * current = stack[--stackSize];
 
                     if (!current->intersect(intersection, r)) continue;
 

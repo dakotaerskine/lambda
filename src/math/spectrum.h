@@ -9,7 +9,9 @@ namespace lambda {
     requires (std::is_same_v<T, Float> || std::is_same_v<T, Complex>)
     class LinearSpectrum {
         public:
-            LAMBDA_HOST_DEVICE LinearSpectrum(int _numSamples = 0, Float * _lambdas = nullptr, T * _values = nullptr) : numSamples(_numSamples), lambdas(_lambdas), values(_values) {}
+            LAMBDA_HOST_DEVICE LinearSpectrum() : numSamples(0), lambdas(nullptr), values(nullptr) {}
+
+            LAMBDA_HOST_DEVICE LinearSpectrum(int _numSamples, Float * _lambdas, T * _values) : numSamples(_numSamples), lambdas(_lambdas), values(_values) {}
 
             LAMBDA_HOST_DEVICE T operator[](Float lambda) const {
                 if (numSamples <= 0 || !lambdas || !values || lambda < lambdas[0] || lambda > lambdas[numSamples - 1]) return T(0);

@@ -31,11 +31,11 @@ namespace lambda {
 
             void setScene(Scene * s) { scene = s; }
 
-            void setCamera(Camera * c) { camera = c; }
+            void setCamera(CameraPointer c) { camera = c; }
 
             int getSamples() const { return samples; }
 
-            const Camera * getCamera() const { return camera; }
+            CameraPointer getCamera() const { return camera; }
 
             const Film * getFilm() const { return film; }
 
@@ -55,7 +55,7 @@ namespace lambda {
             int samples, sqrtSamples, depth;
             uint64_t seed;
             Scene * scene;
-            Camera * camera;
+            CameraPointer camera;
             Film * film;
 
             LAMBDA_DEVICE void renderPixel(int px, int py, Random & state) {
@@ -68,7 +68,7 @@ namespace lambda {
                         Float u = (Float(px) + (Float(i) + utils::randomFloat(state)) * invSqrtSamples) * invWidth;
                         Float v = (Float(py) + (Float(j) + utils::randomFloat(state)) * invSqrtSamples) * invHeight;
 
-                        Ray ray = camera->getRay(u, v, film->sampleLambdas(state));
+                        Ray ray = camera.getRay(u, v, film->sampleLambdas(state));
 
                         SampledSpectrum<Float> radiance = trace(ray, state);
 
@@ -103,9 +103,9 @@ namespace lambda {
                     const Instance * instance = nullptr;
                     int objectIndex = -1;
 
-                    const Material * material = nullptr;
-                    const Medium * medium0 = nullptr;
-                    const Medium * medium1 = nullptr;
+                    MaterialPointer material = nullptr;
+                    MediumPointer medium0 = nullptr;
+                    MediumPointer medium1 = nullptr;
 
                     bool hitSurface = false;
 
@@ -115,7 +115,7 @@ namespace lambda {
                         hitSurface = scene->hit(intersection, r);
 
                         if (r.getMedium()) {
-                            SampledSpectrum<Float> distanceDensity, attenuation = r.getMedium()->sampleDistance(intersection, r, distanceDensity, collapsed, state);
+                            SampledSpectrum<Float> distanceDensity, attenuation = r.getMedium().sampleDistance(intersection, r, distanceDensity, collapsed, state);
 
                             if (attenuation.max() <= 0 || !(distanceDensity[0] > 0)) return radiance;
 
@@ -128,7 +128,7 @@ namespace lambda {
                         }
 
                         instance = intersection.instance;
-                        objectIndex = intersection.i;
+                        objectIndex = intersection.index;
 
                         material = nullptr;
                         medium0 = nullptr;
@@ -147,7 +147,9 @@ namespace lambda {
                         }
                     }
 
-                    if ((!hitSurface && intersection.isSurface) || (material && material->isEmissive())) {
+                    const EmissiveMaterial * emissiveMaterial = cast<EmissiveMaterial>(material);
+
+                    if ((!hitSurface && intersection.isSurface) || emissiveMaterial) {
                         SampledSpectrum<Float> combinedDensity = unidirectionalDensity;
 
                         if (totalPower > 0) {
@@ -162,7 +164,7 @@ namespace lambda {
 
                         SampledSpectrum<Float> emission;
 
-                        if (material) emission = material->emission(intersection, r, collapsed);
+                        if (emissiveMaterial) emission = emissiveMaterial->evaluate(intersection, r, collapsed);
                         else
                             for (int j = 0; j < scene->getNumBackgrounds(); j++) emission += scene->getBackground(j)->evaluate(r);
 
@@ -179,7 +181,7 @@ namespace lambda {
 
                     Float radianceScale = 1;
 
-                    SampledSpectrum<Float> scatterDensity, attenuation = intersection.isSurface ? material->sample(intersection, r, medium1, scatterDensity, radianceScale, collapsed, state) : r.getMedium()->sample(intersection, r, scatterDensity, collapsed, state);
+                    SampledSpectrum<Float> scatterDensity, attenuation = intersection.isSurface ? material.sample(intersection, r, medium1, scatterDensity, radianceScale, collapsed, state) : r.getMedium().sample(intersection, r, scatterDensity, collapsed, state);
 
                     throughputScale /= radianceScale;
 
@@ -190,7 +192,7 @@ namespace lambda {
                         unidirectionalDensity[0] = 1;
                     }
 
-                    lightSamplingDensity = (!intersection.isSurface || (dot(intersection.transformedNormal, r.getDirection()) > constants::GRAZING_COS && !material->isSpecular(intersection))) ? unidirectionalDensity / scatterDensity[0] : SampledSpectrum<Float>();
+                    lightSamplingDensity = (!intersection.isSurface || (dot(intersection.transformedNormal, r.getDirection()) > constants::GRAZING_COS && !material.isSpecular(intersection))) ? unidirectionalDensity / scatterDensity[0] : SampledSpectrum<Float>();
                     unidirectionalDensity *= scatterDensity / scatterDensity[0];
 
                     scatterPoint = intersection.transformedPoint;
@@ -216,9 +218,9 @@ namespace lambda {
             }
 
             LAMBDA_DEVICE SampledSpectrum<Float> directLighting(const Intersection & intersection, const Ray & r, const SampledSpectrum<Float> & unidirectionalDensity, bool collapsed, bool last, Random & state) const {
-                const Material * material = intersection.isSurface ? intersection.instance->getMaterial(intersection.i) : nullptr;
+                MaterialPointer material = intersection.isSurface ? intersection.instance->getMaterial(intersection.index) : nullptr;
 
-                if ((!intersection.isSurface || (material && !material->isSpecular(intersection))) && scene->getTotalPower() > 0) {
+                if ((!intersection.isSurface || (material && !material.isSpecular(intersection))) && scene->getTotalPower() > 0) {
                     const Instance * lightInstance = nullptr;
                     int lightObjectIndex;
 
@@ -229,8 +231,8 @@ namespace lambda {
                     SampledSpectrum<Float> shadowLambdas = r.getLambdas();
                     SampledSpectrum<Float> shiftDensity(1);
 
-                    if (intersection.isSurface) shadowLambdas = material->sampleLambdas(intersection, shadowLambdas, shiftDensity, collapsed, state);
-                    else shadowLambdas = r.getMedium()->sampleLambdas(shadowLambdas, shiftDensity, collapsed, state);
+                    if (intersection.isSurface) shadowLambdas = material.sampleLambdas(intersection, shadowLambdas, shiftDensity, collapsed, state);
+                    else shadowLambdas = r.getMedium().sampleLambdas(shadowLambdas, shiftDensity, collapsed, state);
 
                     Ray shadowRay(intersection.transformedPoint + intersection.geometricNormal * intersection.pointError, lightDirection, shadowLambdas, r.getMedium());
 
@@ -241,11 +243,11 @@ namespace lambda {
                     if (lightDensity > 0 && cosTheta > 0 && !scene->hit(shadowIntersection, shadowRay, lightInstance, lightObjectIndex)) {
                         SampledSpectrum<Float> emission;
 
-                        if (lightInstance) emission = lightInstance->getMaterial(lightObjectIndex)->emission(shadowIntersection, shadowRay, collapsed);
+                        if (lightInstance) emission = cast<EmissiveMaterial>(lightInstance->getMaterial(lightObjectIndex))->evaluate(shadowIntersection, shadowRay, collapsed);
                         else
                             for (int i = 0; i < scene->getNumBackgrounds(); i++) emission += scene->getBackground(i)->evaluate(shadowRay);
 
-                        SampledSpectrum<Float> scatterToLightDensity, attenuation = !intersection.isSurface ? r.getMedium()->evaluate(r, shadowRay, scatterToLightDensity, collapsed) : material->evaluate(intersection, r, shadowRay, scatterToLightDensity, collapsed);
+                        SampledSpectrum<Float> scatterToLightDensity, attenuation = !intersection.isSurface ? r.getMedium().evaluate(r, shadowRay, scatterToLightDensity, collapsed) : material.evaluate(intersection, r, shadowRay, scatterToLightDensity, collapsed);
 
                         for (int i = 0; i < constants::HERO_COUNT; i++)
                             if (!(shiftDensity[i] > 0)) return SampledSpectrum<Float>();
@@ -264,7 +266,7 @@ namespace lambda {
 
                             if (!hit) shadowIntersection.t = constants::MAX;
 
-                            SampledSpectrum<Float> mediumTransmittance = shadowRay.getMedium() ? shadowRay.getMedium()->transmittance(shadowIntersection, shadowRay, collapsed) : SampledSpectrum<Float>(1);
+                            SampledSpectrum<Float> mediumTransmittance = shadowRay.getMedium() ? shadowRay.getMedium().transmittance(shadowIntersection, shadowRay, collapsed) : SampledSpectrum<Float>(1);
 
                             if (utils::randomFloat(state) >= mediumTransmittance[0]) {
                                 transmittance = SampledSpectrum<Float>();
@@ -278,7 +280,7 @@ namespace lambda {
 
                             if (!interfaceInstance) break;
 
-                            interfaceObjectIndex = shadowIntersection.i;
+                            interfaceObjectIndex = shadowIntersection.index;
 
                             shadowRay = Ray(shadowIntersection.transformedPoint - shadowIntersection.geometricNormal * shadowIntersection.pointError, lightDirection, shadowLambdas, shadowIntersection.frontFacing ? interfaceInstance->getMedium1(interfaceObjectIndex) : interfaceInstance->getMedium0(interfaceObjectIndex));
                         } while (!interfaceInstance->getMaterial(interfaceObjectIndex));

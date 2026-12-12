@@ -2,6 +2,7 @@
 #include <cerrno>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <iostream>
 #include <limits>
 #include <sstream>
@@ -73,7 +74,7 @@ namespace lambda {
         TEST(AllocatorTest, AllocateCopiesSource) {
             Allocator allocator;
 
-            Float source[3] = { 1, 2, 3 };
+            Float source[3] = {1, 2, 3};
 
             Float * values = allocator.allocate(source, 3);
 
@@ -91,7 +92,7 @@ namespace lambda {
         TEST(AllocatorTest, AllocateEmptyReturnsNull) {
             Allocator allocator;
 
-            Float source[1] = { 1 };
+            Float source[1] = {1};
 
             EXPECT_EQ(allocator.allocate<Float>(0), nullptr);
             EXPECT_EQ(allocator.allocate(source, 0), nullptr);
@@ -100,7 +101,7 @@ namespace lambda {
         TEST(AllocatorTest, AllocateRejectsNegativeLength) {
             Allocator allocator;
 
-            Float source[1] = { 1 };
+            Float source[1] = {1};
 
             EXPECT_THROW(allocator.allocate<Float>(-1), Error);
             EXPECT_THROW(allocator.allocate(source, -1), Error);
@@ -144,9 +145,8 @@ namespace lambda {
             EXPECT_NEAR(constants::CIE_XYZ_1931[peak][1], 1, tolerances::COARSE);
         }
 
-        TEST(ConstantsTest, IlluminantsAreNormalizedAt560) {
+        TEST(ConstantsTest, D65IlluminantIsNormalizedAt560) {
             EXPECT_NEAR(constants::CIE_D65[560 - constants::CIE_LAMBDA_MIN], 100, tolerances::STATISTICAL);
-            EXPECT_NEAR(constants::CIE_D60[560 - constants::CIE_LAMBDA_MIN], 100, 1);
         }
 
         TEST(ErrorTest, LengthMessage) {
@@ -225,22 +225,22 @@ namespace lambda {
             EXPECT_FALSE(utils::hasExtension("", ".lrd"));
         }
 
-        TEST(UtilsTest, sRGBEncodeKnownValues) {
+        TEST(UtilsTest, SRGBEncodeKnownValues) {
             EXPECT_NEAR(utils::sRGBEncode(0), 0, tolerances::STANDARD);
             EXPECT_NEAR(utils::sRGBEncode(1), 1, tolerances::STANDARD);
             EXPECT_NEAR(utils::sRGBEncode(Float(0.5)), Float(0.735357), tolerances::STANDARD);
         }
 
-        TEST(UtilsTest, sRGBEncodeLinearSegment) {
+        TEST(UtilsTest, SRGBEncodeLinearSegment) {
             EXPECT_NEAR(utils::sRGBEncode(Float(0.002)), Float(12.92) * Float(0.002), tolerances::STANDARD);
             EXPECT_NEAR(utils::sRGBDecode(Float(0.02)), Float(0.02) / Float(12.92), tolerances::STANDARD);
         }
 
-        TEST(UtilsTest, sRGBRoundTrip) {
+        TEST(UtilsTest, SRGBRoundTrip) {
             for (Float value = 0; value <= 1; value += Float(0.05)) EXPECT_NEAR(utils::sRGBDecode(utils::sRGBEncode(value)), value, tolerances::STANDARD);
         }
 
-        TEST(UtilsTest, sRGBEncodeIsMonotonic) {
+        TEST(UtilsTest, SRGBEncodeIsMonotonic) {
             Float previous = utils::sRGBEncode(0);
 
             for (Float value = Float(0.01); value <= 1; value += Float(0.01)) {
@@ -385,68 +385,6 @@ namespace lambda {
             for (int i = 0; i < 3; i++) EXPECT_NEAR(r[i], expected[i], tolerances::STANDARD);
         }
 
-        TEST(UtilsTest, FadeEndpointsAndMidpoint) {
-            EXPECT_EQ(utils::fade(0), 0);
-            EXPECT_EQ(utils::fade(1), 1);
-            EXPECT_NEAR(utils::fade(Float(0.5)), Float(0.5), tolerances::STANDARD);
-        }
-
-        TEST(UtilsTest, FadeIsMonotonic) {
-            Float previous = utils::fade(0);
-
-            for (Float t = Float(0.01); t <= 1; t += Float(0.01)) {
-                Float value = utils::fade(t);
-
-                EXPECT_GE(value, previous);
-
-                previous = value;
-            }
-        }
-
-        TEST(UtilsTest, PermutationWrapsAround) {
-            for (int i = 0; i < 256; i++) {
-                EXPECT_EQ(utils::permutation(i), constants::PERMUTATION[i]);
-                EXPECT_EQ(utils::permutation(i + 256), utils::permutation(i));
-                EXPECT_EQ(utils::permutation(i + 512), utils::permutation(i));
-            }
-        }
-
-        TEST(UtilsTest, GradientSelectsAxisPairs) {
-            Float expected[12] = { 3, 1, -1, -3, 4, 2, -2, -4, 5, 1, -1, -5 };
-
-            for (int hash = 0; hash < 12; hash++) EXPECT_EQ(utils::gradient(hash, 1, 2, 3), expected[hash]);
-        }
-
-        TEST(UtilsTest, GradientRepeatsEveryTwelveHashes) {
-            for (int hash = 0; hash < 12; hash++) EXPECT_EQ(utils::gradient(hash + 12, 1, 2, 3), utils::gradient(hash, 1, 2, 3));
-        }
-
-        TEST(UtilsTest, HashIsNormalizedAndDeterministic) {
-            for (int x = -3; x < 4; x++)
-                for (int y = -3; y < 4; y++) {
-                    Float value = utils::hash(x, y, 1, 0);
-
-                    EXPECT_GE(value, 0);
-                    EXPECT_LE(value, 1);
-
-                    EXPECT_EQ(value, utils::hash(x, y, 1, 0));
-                }
-        }
-
-        TEST(UtilsTest, HashRepeatsEvery256Cells) {
-            EXPECT_EQ(utils::hash(5, 6, 7, 0), utils::hash(5 + 256, 6, 7, 0));
-            EXPECT_EQ(utils::hash(5, 6, 7, 0), utils::hash(5, 6 + 512, 7 - 256, 0));
-        }
-
-        TEST(UtilsTest, HashDependsOnSalt) {
-            int differing = 0;
-
-            for (int x = 0; x < 16; x++)
-                if (utils::hash(x, 1, 2, 0) != utils::hash(x, 1, 2, 97)) differing++;
-
-            EXPECT_GT(differing, 8);
-        }
-
         TEST(UtilsTest, PerlinIsHalfAtLatticePoints) {
             for (int i = -2; i <= 2; i++)
                 for (int j = -2; j <= 2; j++) {
@@ -493,22 +431,32 @@ namespace lambda {
                 }
         }
 
-        TEST(UtilsTest, WorleyVanishesAtFeaturePoints) {
-            for (int x = 0; x < 3; x++)
-                for (int y = 0; y < 3; y++) {
-                    Vector<Float, 3> feature(Float(x) + utils::hash(x, y, 0, 0), Float(y) + utils::hash(x, y, 0, 97), utils::hash(x, y, 0, 193));
+        TEST(UtilsTest, WorleyChangesNoFasterThanDistanceMoved) {
+            Random state(1, 0);
 
-                    EXPECT_NEAR(utils::worley(feature), 0, tolerances::STANDARD);
-                }
+            for (int i = 0; i < 2000; i++) {
+                Vector<Float, 3> point = 4 * Vector<Float, 3>(state.next(), state.next(), state.next());
+                Vector<Float, 3> shifted = point + Float(0.3) * utils::randomUnitVector(state);
+
+                EXPECT_LE(std::fabs(utils::worley(point) - utils::worley(shifted)), (shifted - point).length() + tolerances::ACCUMULATED);
+            }
         }
 
-        TEST(UtilsTest, WorleyIsContinuous) {
-            for (Float x = -2; x < 2; x += Float(0.31)) {
-                Vector<Float, 3> point(x, Float(0.7), Float(1.3));
-                Vector<Float, 3> shifted = point + Vector<Float, 3>(Float(1e-3), 0, 0);
+        TEST(UtilsTest, WorleySpansNearAndFarFromFeaturePoints) {
+            Random state(1, 0);
 
-                EXPECT_NEAR(utils::worley(point), utils::worley(shifted), tolerances::STATISTICAL);
+            Float minimum = 1;
+            Float maximum = 0;
+
+            for (int i = 0; i < 2000; i++) {
+                Float value = utils::worley(4 * Vector<Float, 3>(state.next(), state.next(), state.next()));
+
+                minimum = std::fmin(minimum, value);
+                maximum = std::fmax(maximum, value);
             }
+
+            EXPECT_LT(minimum, Float(0.2));
+            EXPECT_GT(maximum, Float(0.5));
         }
 
         TEST(UtilsTest, RandomInLinearStaysInUnitInterval) {
@@ -561,7 +509,7 @@ namespace lambda {
         TEST(UtilsTest, RandomInHemisphereIsCosineWeighted) {
             Random state(1, 0);
 
-            Vector<Float, 3> normals[3] = { Vector<Float, 3>(0, 1, 0), Vector<Float, 3>(2, Float(0.5), -1), Vector<Float, 3>(Float(0.1), -1, Float(0.2)) };
+            Vector<Float, 3> normals[3] = {Vector<Float, 3>(0, 1, 0), Vector<Float, 3>(2, Float(0.5), -1), Vector<Float, 3>(Float(0.1), -1, Float(0.2))};
 
             for (const Vector<Float, 3> & normal : normals) {
                 Vector<Float, 3> w = normalize(normal);
@@ -631,7 +579,7 @@ namespace lambda {
                 inline static Allocator allocator;
 
                 inline static float * upsamplingScale;
-                inline static float (* upsamplingLUT)[constants::UPSAMPLING_RESOLUTION][constants::UPSAMPLING_RESOLUTION][constants::UPSAMPLING_RESOLUTION][3];
+                inline static Vector<float, 3> (* upsamplingTable)[constants::UPSAMPLING_RESOLUTION][constants::UPSAMPLING_RESOLUTION][constants::UPSAMPLING_RESOLUTION];
 
                 void SetUp() override {
                     ASSERT_NE(ColorSpace::sRGB(), nullptr);
@@ -643,7 +591,7 @@ namespace lambda {
                     ColorSpace::initialize(allocator);
 
                     upsamplingScale = allocator.allocate<float>(constants::UPSAMPLING_RESOLUTION);
-                    upsamplingLUT = allocator.allocate<float[constants::UPSAMPLING_RESOLUTION][constants::UPSAMPLING_RESOLUTION][constants::UPSAMPLING_RESOLUTION][3]>(3);
+                    upsamplingTable = allocator.allocate<Vector<float, 3>[constants::UPSAMPLING_RESOLUTION][constants::UPSAMPLING_RESOLUTION][constants::UPSAMPLING_RESOLUTION]>(3);
 
                     for (int i = 0; i < constants::UPSAMPLING_RESOLUTION; i++) upsamplingScale[i] = float(i) / float(constants::UPSAMPLING_RESOLUTION - 1);
 
@@ -651,13 +599,13 @@ namespace lambda {
                         for (int i = 0; i < constants::UPSAMPLING_RESOLUTION; i++)
                             for (int j = 0; j < constants::UPSAMPLING_RESOLUTION; j++)
                                 for (int k = 0; k < constants::UPSAMPLING_RESOLUTION; k++) {
-                                    upsamplingLUT[c][i][j][k][0] = float(i + 100 * c);
-                                    upsamplingLUT[c][i][j][k][1] = float(j);
-                                    upsamplingLUT[c][i][j][k][2] = float(k);
+                                    upsamplingTable[c][i][j][k][0] = float(i + 100 * c);
+                                    upsamplingTable[c][i][j][k][1] = float(j);
+                                    upsamplingTable[c][i][j][k][2] = float(k);
                                 }
                 }
 
-                ColorSpace makeUpsamplingSpace() const { return ColorSpace(constants::CHROMATICITIES_SRGB, nullptr, upsamplingScale, upsamplingLUT); }
+                ColorSpace makeUpsamplingSpace() const { return ColorSpace(constants::CHROMATICITIES_SRGB, nullptr, upsamplingScale, upsamplingTable); }
         };
 
         TEST_F(ColorSpaceTest, GetReturnsSpaceByName) {
@@ -681,7 +629,6 @@ namespace lambda {
         }
 
         TEST_F(ColorSpaceTest, ChromaticitiesMatchDefinition) {
-
             for (int i = 0; i < 8; i++) {
                 EXPECT_EQ(ColorSpace::sRGB()->chromaticity(i), constants::CHROMATICITIES_SRGB[i]);
                 EXPECT_EQ(ColorSpace::Rec2020()->chromaticity(i), constants::CHROMATICITIES_REC2020[i]);
@@ -703,14 +650,13 @@ namespace lambda {
         }
 
         TEST_F(ColorSpaceTest, ContainsItself) {
-
             EXPECT_TRUE(ColorSpace::sRGB()->contains(*ColorSpace::sRGB()));
             EXPECT_TRUE(ColorSpace::Rec2020()->contains(*ColorSpace::Rec2020()));
             EXPECT_TRUE(ColorSpace::ACES2065()->contains(*ColorSpace::ACES2065()));
         }
 
         TEST_F(ColorSpaceTest, WhiteMapsToWhitepoint) {
-            const ColorSpace * spaces[3] = { ColorSpace::sRGB(), ColorSpace::Rec2020(), ColorSpace::ACES2065() };
+            const ColorSpace * spaces[3] = {ColorSpace::sRGB(), ColorSpace::Rec2020(), ColorSpace::ACES2065()};
 
             for (const ColorSpace * space : spaces) {
                 ASSERT_NE(space, nullptr);
@@ -724,7 +670,6 @@ namespace lambda {
         }
 
         TEST_F(ColorSpaceTest, SRGBPrimariesMatchStandardMatrix) {
-
             Vector<double, 3> red = ColorSpace::sRGB()->toXYZ(Vector<double, 3>(1, 0, 0));
             Vector<double, 3> green = ColorSpace::sRGB()->toXYZ(Vector<double, 3>(0, 1, 0));
             Vector<double, 3> blue = ColorSpace::sRGB()->toXYZ(Vector<double, 3>(0, 0, 1));
@@ -743,7 +688,7 @@ namespace lambda {
         }
 
         TEST_F(ColorSpaceTest, ToRGBInvertsToXYZ) {
-            const ColorSpace * spaces[3] = { ColorSpace::sRGB(), ColorSpace::Rec2020(), ColorSpace::ACES2065() };
+            const ColorSpace * spaces[3] = {ColorSpace::sRGB(), ColorSpace::Rec2020(), ColorSpace::ACES2065()};
 
             for (const ColorSpace * space : spaces) {
                 ASSERT_NE(space, nullptr);
@@ -757,7 +702,6 @@ namespace lambda {
         }
 
         TEST_F(ColorSpaceTest, ConversionIsLinear) {
-
             Vector<double, 3> a(0.1, 0.4, 0.2);
             Vector<double, 3> b(0.3, 0.1, 0.5);
 
@@ -768,7 +712,6 @@ namespace lambda {
         }
 
         TEST_F(ColorSpaceTest, LabOfWhitepointIsNeutralWhite) {
-
             Vector<double, 3> whitepoint = ColorSpace::sRGB()->toXYZ(Vector<double, 3>(1, 1, 1));
 
             Vector<double, 3> lab = ColorSpace::sRGB()->toLab(Vector<double, 3>(1, 1, 1), whitepoint);
@@ -779,16 +722,14 @@ namespace lambda {
         }
 
         TEST_F(ColorSpaceTest, LabOfBlackIsZero) {
-
             Vector<double, 3> whitepoint = ColorSpace::sRGB()->toXYZ(Vector<double, 3>(1, 1, 1));
 
-            Vector<double, 3> lab = ColorSpace::sRGB()->toLab(Vector<double, 3>(0, 0, 0), whitepoint);
+            Vector<double, 3> lab = ColorSpace::sRGB()->toLab(Vector<double, 3>(), whitepoint);
 
             for (int i = 0; i < 3; i++) EXPECT_NEAR(lab[i], 0, tolerances::COARSE);
         }
 
         TEST_F(ColorSpaceTest, LabOfNeutralGrayHasNoChroma) {
-
             Vector<double, 3> whitepoint = ColorSpace::sRGB()->toXYZ(Vector<double, 3>(1, 1, 1));
 
             Vector<double, 3> lab = ColorSpace::sRGB()->toLab(Vector<double, 3>(0.18, 0.18, 0.18), whitepoint);
@@ -799,7 +740,6 @@ namespace lambda {
         }
 
         TEST_F(ColorSpaceTest, IlluminantMatchesReferenceTable) {
-
             for (int lambda = constants::CIE_LAMBDA_MIN; lambda <= constants::CIE_LAMBDA_MAX; lambda += 10) {
                 EXPECT_EQ(ColorSpace::sRGB()->illuminant(lambda), constants::CIE_D65[lambda - constants::CIE_LAMBDA_MIN]);
                 EXPECT_EQ(ColorSpace::Rec2020()->illuminant(lambda), constants::CIE_D65[lambda - constants::CIE_LAMBDA_MIN]);
@@ -808,7 +748,6 @@ namespace lambda {
         }
 
         TEST_F(ColorSpaceTest, IlluminantIsZeroOutsideVisibleRange) {
-
             EXPECT_EQ(ColorSpace::sRGB()->illuminant(constants::CIE_LAMBDA_MIN - 1), 0);
             EXPECT_EQ(ColorSpace::sRGB()->illuminant(constants::CIE_LAMBDA_MAX + 1), 0);
 
@@ -823,7 +762,6 @@ namespace lambda {
         }
 
         TEST_F(ColorSpaceTest, BradfordAdaptationBetweenIdenticalWhitepointsIsIdentity) {
-
             Matrix<double, 3> adaptation = ColorSpace::bradfordAdaptation(*ColorSpace::sRGB(), *ColorSpace::Rec2020());
 
             for (int i = 0; i < 3; i++)
@@ -831,7 +769,6 @@ namespace lambda {
         }
 
         TEST_F(ColorSpaceTest, BradfordAdaptationMapsWhitepointToWhitepoint) {
-
             Vector<double, 3> adapted = ColorSpace::bradfordAdaptation(*ColorSpace::sRGB(), *ColorSpace::ACES2065()) * ColorSpace::sRGB()->toXYZ(Vector<double, 3>(1, 1, 1));
             Vector<double, 3> expected = ColorSpace::ACES2065()->toXYZ(Vector<double, 3>(1, 1, 1));
 
@@ -839,7 +776,6 @@ namespace lambda {
         }
 
         TEST_F(ColorSpaceTest, BradfordAdaptationIsInvertible) {
-
             Matrix<double, 3> product = ColorSpace::bradfordAdaptation(*ColorSpace::sRGB(), *ColorSpace::ACES2065()) * ColorSpace::bradfordAdaptation(*ColorSpace::ACES2065(), *ColorSpace::sRGB());
 
             for (int i = 0; i < 3; i++)
@@ -917,10 +853,108 @@ namespace lambda {
             EXPECT_NEAR(gray[2], 63, tolerances::COARSE);
         }
 
+        class PointerTest : public ::testing::Test {
+            protected:
+                using TestPointer = Pointer<int, float, char>;
+
+                int integer = 0;
+                float real = 0;
+                char character = 0;
+        };
+
+        TEST_F(PointerTest, DefaultAndNullptrConstructedPointersAreFalse) {
+            EXPECT_FALSE(TestPointer());
+            EXPECT_FALSE(TestPointer(nullptr));
+        }
+
+        TEST_F(PointerTest, NullAddressOfAnyTypeIsFalse) {
+            EXPECT_FALSE(TestPointer(static_cast<int *>(nullptr)));
+            EXPECT_FALSE(TestPointer(static_cast<float *>(nullptr)));
+            EXPECT_FALSE(TestPointer(static_cast<char *>(nullptr)));
+        }
+
+        TEST_F(PointerTest, NullAddressOfAnyTypeEqualsTheDefaultPointer) {
+            EXPECT_TRUE(TestPointer(static_cast<int *>(nullptr)) == TestPointer());
+            EXPECT_TRUE(TestPointer(static_cast<float *>(nullptr)) == TestPointer());
+            EXPECT_TRUE(TestPointer(static_cast<char *>(nullptr)) == TestPointer());
+        }
+
+        TEST_F(PointerTest, NonNullPointersAreTrueForEveryType) {
+            EXPECT_TRUE(TestPointer(&integer));
+            EXPECT_TRUE(TestPointer(&real));
+            EXPECT_TRUE(TestPointer(&character));
+        }
+
+        TEST_F(PointerTest, CastReturnsTheAddressOnlyForTheStoredType) {
+            TestPointer integerPointer(&integer);
+            TestPointer realPointer(&real);
+            TestPointer characterPointer(&character);
+
+            EXPECT_EQ(cast<int>(integerPointer), &integer);
+            EXPECT_EQ(cast<float>(integerPointer), nullptr);
+            EXPECT_EQ(cast<char>(integerPointer), nullptr);
+
+            EXPECT_EQ(cast<int>(realPointer), nullptr);
+            EXPECT_EQ(cast<float>(realPointer), &real);
+            EXPECT_EQ(cast<char>(realPointer), nullptr);
+
+            EXPECT_EQ(cast<int>(characterPointer), nullptr);
+            EXPECT_EQ(cast<float>(characterPointer), nullptr);
+            EXPECT_EQ(cast<char>(characterPointer), &character);
+        }
+
+        TEST_F(PointerTest, CastOfNullPointerIsNullForEveryType) {
+            TestPointer pointer;
+
+            EXPECT_EQ(cast<int>(pointer), nullptr);
+            EXPECT_EQ(cast<float>(pointer), nullptr);
+            EXPECT_EQ(cast<char>(pointer), nullptr);
+        }
+
+        TEST_F(PointerTest, PointersToTheSameObjectOfTheSameTypeAreEqual) {
+            TestPointer first(&real);
+            TestPointer second(&real);
+
+            EXPECT_TRUE(first == second);
+            EXPECT_FALSE(first != second);
+        }
+
+        TEST_F(PointerTest, PointersToDifferentObjectsOfTheSameTypeAreNotEqual) {
+            int other = 0;
+
+            TestPointer first(&integer);
+            TestPointer second(&other);
+
+            EXPECT_FALSE(first == second);
+            EXPECT_TRUE(first != second);
+        }
+
+        TEST_F(PointerTest, PointersToTheSameAddressWithDifferentTypesAreNotEqual) {
+            TestPointer asInteger(&integer);
+            TestPointer asReal(reinterpret_cast<float *>(&integer));
+
+            EXPECT_FALSE(asInteger == asReal);
+            EXPECT_TRUE(asInteger != asReal);
+        }
+
+        TEST_F(PointerTest, AddressesUsingTagBitsAreRejected) {
+            EXPECT_THROW(TestPointer(reinterpret_cast<int *>(uintptr_t(1) << constants::TAG_SHIFT)), Error);
+            EXPECT_THROW(TestPointer(reinterpret_cast<int *>(uintptr_t(1) << (constants::TAG_SHIFT + constants::TAG_BITS - 1))), Error);
+        }
+
+        TEST_F(PointerTest, HighestAddressBelowTheTagBitsIsPreserved) {
+            int * address = reinterpret_cast<int *>(uintptr_t(1) << (constants::TAG_SHIFT - 1));
+
+            TestPointer pointer(address);
+
+            EXPECT_TRUE(pointer);
+            EXPECT_EQ(cast<int>(pointer), address);
+        }
+
         class BuilderTest : public WorldTest {
             protected:
-                Mesh mesh;
-                Object * objects;
+                Mesh<3> mesh;
+                ObjectPointer * objects;
                 int count;
 
                 void SetUp() override {
@@ -937,38 +971,38 @@ namespace lambda {
                         faces[i] = Vector<int, 3>(3 * i, 3 * i + 1, 3 * i + 2);
                     }
 
-                    mesh = Mesh::makeTri(vertices, nullptr, nullptr, faces);
+                    mesh = Mesh<3>(count, vertices, nullptr, nullptr, faces);
 
-                    objects = allocator.allocate<Object>(count);
+                    objects = allocator.allocate<ObjectPointer>(count);
 
-                    for (int i = 0; i < count; i++) objects[i] = Object::makeTri(nullptr, nullptr, nullptr, &mesh, i);
+                    for (int i = 0; i < count; i++) objects[i] = allocator.make(Triangle(i, nullptr, nullptr, nullptr, &mesh, i));
                 }
 
-                Object ** makeElements() {
-                    Object ** elements = allocator.allocate<Object *>(count);
+                ObjectPointer * makeElements() {
+                    ObjectPointer * elements = allocator.allocate<ObjectPointer>(count);
 
-                    for (int i = 0; i < count; i++) elements[i] = objects + i;
+                    for (int i = 0; i < count; i++) elements[i] = objects[i];
 
                     return elements;
                 }
 
-                void collectLeafElements(const std::vector<BVHNode<Object>> & nodes, int index, std::vector<const Object *> & leafElements) {
-                    const BVHNode<Object> & node = nodes[index];
+                void collectLeafElements(const std::vector<BVHNode<ObjectPointer>> & nodes, int index, std::vector<ObjectPointer> & leafElements) {
+                    const BVHNode<ObjectPointer> & node = nodes[index];
 
                     if (node.isLeaf()) {
                         for (int i = 0; i < node.getCount(); i++) {
                             leafElements.push_back(node.getElement(i));
 
                             for (int j = 0; j < 3; j++) {
-                                EXPECT_GE(node.getElement(i)->getMin()[j], node.getMin()[j]);
-                                EXPECT_LE(node.getElement(i)->getMax()[j], node.getMax()[j]);
+                                EXPECT_GE(node.getElement(i).getMin()[j], node.getMin()[j]);
+                                EXPECT_LE(node.getElement(i).getMax()[j], node.getMax()[j]);
                             }
                         }
 
                         return;
                     }
 
-                    for (int child : { index + 1, index + node.getCount() }) {
+                    for (int child : {index + 1, index + node.getCount()}) {
                         for (int j = 0; j < 3; j++) {
                             EXPECT_GE(nodes[child].getMin()[j], node.getMin()[j]);
                             EXPECT_LE(nodes[child].getMax()[j], node.getMax()[j]);
@@ -980,27 +1014,27 @@ namespace lambda {
         };
 
         TEST_F(BuilderTest, EmptyInputProducesNoNodes) {
-            EXPECT_TRUE((Builder::buildBVH<Object, false>(nullptr, 0)).empty());
-            EXPECT_TRUE((Builder::buildBVH<Object, false>(makeElements(), -1)).empty());
+            EXPECT_TRUE((Builder::buildBVH<ObjectPointer, false>(nullptr, 0)).empty());
+            EXPECT_TRUE((Builder::buildBVH<ObjectPointer, false>(makeElements(), -1)).empty());
         }
 
         TEST_F(BuilderTest, SingleElementProducesLeaf) {
-            Object ** elements = makeElements();
+            ObjectPointer * elements = makeElements();
 
-            std::vector<BVHNode<Object>> nodes = Builder::buildBVH<Object, false>(elements, 1);
+            std::vector<BVHNode<ObjectPointer>> nodes = Builder::buildBVH<ObjectPointer, false>(elements, 1);
 
             ASSERT_EQ(nodes.size(), 1u);
 
             EXPECT_TRUE(nodes[0].isLeaf());
             EXPECT_EQ(nodes[0].getCount(), 1);
-            EXPECT_EQ(nodes[0].getElement(0), objects);
+            EXPECT_EQ(nodes[0].getElement(0), objects[0]);
 
             expectEqual(nodes[0].getMin(), objects[0].getMin());
             expectEqual(nodes[0].getMax(), objects[0].getMax());
         }
 
         TEST_F(BuilderTest, RootBoundsEncloseAllElements) {
-            std::vector<BVHNode<Object>> nodes = Builder::buildBVH<Object, false>(makeElements(), count);
+            std::vector<BVHNode<ObjectPointer>> nodes = Builder::buildBVH<ObjectPointer, false>(makeElements(), count);
 
             for (int i = 0; i < count; i++)
                 for (int j = 0; j < 3; j++) {
@@ -1010,25 +1044,25 @@ namespace lambda {
         }
 
         TEST_F(BuilderTest, EveryElementAppearsInExactlyOneLeaf) {
-            std::vector<BVHNode<Object>> nodes = Builder::buildBVH<Object, false>(makeElements(), count);
+            std::vector<BVHNode<ObjectPointer>> nodes = Builder::buildBVH<ObjectPointer, false>(makeElements(), count);
 
             EXPECT_GT(nodes.size(), 1u);
 
-            std::vector<const Object *> leafElements;
+            std::vector<ObjectPointer> leafElements;
 
             collectLeafElements(nodes, 0, leafElements);
 
             ASSERT_EQ(int(leafElements.size()), count);
 
-            for (int i = 0; i < count; i++) EXPECT_EQ(std::count(leafElements.begin(), leafElements.end(), objects + i), 1);
+            for (int i = 0; i < count; i++) EXPECT_EQ(std::count(leafElements.begin(), leafElements.end(), objects[i]), 1);
         }
 
         TEST_F(BuilderTest, CoincidentCentersCollapseIntoOneLeaf) {
-            Object ** elements = allocator.allocate<Object *>(5);
+            ObjectPointer * elements = allocator.allocate<ObjectPointer>(5);
 
-            for (int i = 0; i < 5; i++) elements[i] = objects;
+            for (int i = 0; i < 5; i++) elements[i] = objects[0];
 
-            std::vector<BVHNode<Object>> nodes = Builder::buildBVH<Object, false>(elements, 5);
+            std::vector<BVHNode<ObjectPointer>> nodes = Builder::buildBVH<ObjectPointer, false>(elements, 5);
 
             ASSERT_EQ(nodes.size(), 1u);
 
@@ -1037,7 +1071,7 @@ namespace lambda {
         }
 
         TEST_F(BuilderTest, LightBVHPowerFollowsArea) {
-            std::vector<BVHNode<Object>> nodes = Builder::buildBVH<Object, true>(makeElements(), count, true);
+            std::vector<BVHNode<ObjectPointer>> nodes = Builder::buildBVH<ObjectPointer, true>(makeElements(), count, true);
 
             Float totalArea = 0;
 
@@ -1047,7 +1081,7 @@ namespace lambda {
         }
 
         TEST_F(BuilderTest, LightBVHChildPowersSumToParentPower) {
-            std::vector<BVHNode<Object>> nodes = Builder::buildBVH<Object, true>(makeElements(), count, true);
+            std::vector<BVHNode<ObjectPointer>> nodes = Builder::buildBVH<ObjectPointer, true>(makeElements(), count, true);
 
             for (int i = 0; i < int(nodes.size()); i++) {
                 if (!nodes[i].isLeaf()) {
@@ -1057,34 +1091,29 @@ namespace lambda {
         }
 
         TEST_F(BuilderTest, LightBVHLeafPowerSumsElementPowers) {
-            std::vector<BVHNode<Object>> nodes = Builder::buildBVH<Object, true>(makeElements(), count, true);
+            std::vector<BVHNode<ObjectPointer>> nodes = Builder::buildBVH<ObjectPointer, true>(makeElements(), count, true);
 
-            for (const BVHNode<Object> & node : nodes) {
+            for (const BVHNode<ObjectPointer> & node : nodes) {
                 if (!node.isLeaf()) continue;
 
                 Float power = 0;
 
-                for (int i = 0; i < node.getCount(); i++) power += node.getElement(i)->getArea();
+                for (int i = 0; i < node.getCount(); i++) power += node.getElement(i).getArea();
 
                 EXPECT_NEAR(node.getPower(), power, tolerances::ACCUMULATED);
             }
         }
 
         TEST_F(BuilderTest, LightBVHWeighsElementsByEmission) {
-            Material * materials[3] = { nullptr, nullptr, nullptr };
-
-            for (int i = 0; i < 3; i++) materials[i] = allocator.make(Material::makeEmissive(makeSpectrumTexture(Float(i + 1))));
-
-            Object * emitters = allocator.allocate<Object>(3);
-            Object ** elements = allocator.allocate<Object *>(3);
+            MaterialPointer materials[3] = {nullptr, nullptr, nullptr};
+            ObjectPointer emitters[3] = {nullptr, nullptr, nullptr};
 
             for (int i = 0; i < 3; i++) {
-                emitters[i] = Object::makeTri(materials[i], nullptr, nullptr, &mesh, i);
-
-                elements[i] = emitters + i;
+                materials[i] = allocator.make(EmissiveMaterial(makeSpectrumTexture(Float(i + 1))));
+                emitters[i] = allocator.make(Triangle(i, materials[i], nullptr, nullptr, &mesh, i));
             }
 
-            std::vector<BVHNode<Object>> nodes = Builder::buildBVH<Object, true>(elements, 3);
+            std::vector<BVHNode<ObjectPointer>> nodes = Builder::buildBVH<ObjectPointer, true>(allocator.allocate(emitters, 3), 3);
 
             Float expected = 0;
 
@@ -1093,10 +1122,22 @@ namespace lambda {
             EXPECT_NEAR(nodes[0].getPower(), expected, tolerances::ACCUMULATED);
         }
 
-        TEST_F(BuilderTest, InstanceBVHBoundsEncloseInstances) {
-            Object * sphere = allocator.allocate<Object>(1);
+        TEST_F(BuilderTest, LightBVHGivesNonEmissiveElementsNoPower) {
+            MaterialPointer material = allocator.make(DiffuseMaterial(makeSpectrumTexture(Float(0.5)), nullptr));
 
-            sphere[0] = Object::makeSphere(nullptr, nullptr, nullptr, 1);
+            ObjectPointer * elements = allocator.allocate<ObjectPointer>(1);
+
+            elements[0] = allocator.make(Triangle(0, material, nullptr, nullptr, &mesh, 0));
+
+            std::vector<BVHNode<ObjectPointer>> nodes = Builder::buildBVH<ObjectPointer, true>(elements, 1);
+
+            EXPECT_EQ(nodes[0].getPower(), 0);
+        }
+
+        TEST_F(BuilderTest, InstanceBVHBoundsEncloseInstances) {
+            ObjectPointer * sphere = allocator.allocate<ObjectPointer>(1);
+
+            sphere[0] = allocator.make(Sphere(0, nullptr, nullptr, nullptr, 1));
 
             Instance * first = makeInstance(sphere, 1, nullptr, Vector<Float, 3>(-5, 0, 0));
             Instance * second = makeInstance(sphere, 1, nullptr, Vector<Float, 3>(5, 2, 0), Vector<Float, 3>(), Vector<Float, 3>(2, 2, 2));
@@ -1106,7 +1147,7 @@ namespace lambda {
             elements[0] = first;
             elements[1] = second;
 
-            std::vector<BVHNode<Instance>> nodes = Builder::buildBVH<Instance, false>(elements, 2);
+            std::vector<BVHNode<Instance *>> nodes = Builder::buildBVH<Instance *, false>(elements, 2);
 
             ASSERT_EQ(nodes.size(), 3u);
 
@@ -1125,42 +1166,42 @@ namespace lambda {
         }
 
         TEST_F(BuilderTest, SceneRadiusOfSingleObjectIsItsRadius) {
-            Object * sphere = allocator.allocate<Object>(1);
+            ObjectPointer * sphere = allocator.allocate<ObjectPointer>(1);
 
-            sphere[0] = Object::makeSphere(nullptr, nullptr, nullptr, 2);
+            sphere[0] = allocator.make(Sphere(0, nullptr, nullptr, nullptr, 2));
 
-            std::vector<Instance *> instances = { makeInstance(sphere, 1, nullptr, Vector<Float, 3>(1, 2, 3), Vector<Float, 3>(), Vector<Float, 3>(3, 3, 3)) };
+            std::vector<Instance *> instances = {makeInstance(sphere, 1, nullptr, Vector<Float, 3>(1, 2, 3), Vector<Float, 3>(), Vector<Float, 3>(3, 3, 3))};
 
             EXPECT_NEAR(Builder::computeSceneRadius(instances), 6, tolerances::STANDARD);
         }
 
         TEST_F(BuilderTest, SceneRadiusOfSeparatedObjectsSpansBoth) {
-            Object * sphere = allocator.allocate<Object>(1);
+            ObjectPointer * sphere = allocator.allocate<ObjectPointer>(1);
 
-            sphere[0] = Object::makeSphere(nullptr, nullptr, nullptr, 1);
+            sphere[0] = allocator.make(Sphere(0, nullptr, nullptr, nullptr, 1));
 
-            std::vector<Instance *> instances = { makeInstance(sphere, 1, nullptr, Vector<Float, 3>(-5, 0, 0)), makeInstance(sphere, 1, nullptr, Vector<Float, 3>(5, 0, 0)) };
+            std::vector<Instance *> instances = {makeInstance(sphere, 1, nullptr, Vector<Float, 3>(-5, 0, 0)), makeInstance(sphere, 1, nullptr, Vector<Float, 3>(5, 0, 0))};
 
             EXPECT_NEAR(Builder::computeSceneRadius(instances), 6, tolerances::ACCUMULATED);
         }
 
         TEST_F(BuilderTest, SceneRadiusIgnoresContainedObjects) {
-            Object * spheres = allocator.allocate<Object>(2);
+            ObjectPointer * spheres = allocator.allocate<ObjectPointer>(2);
 
-            spheres[0] = Object::makeSphere(nullptr, nullptr, nullptr, 1);
-            spheres[1] = Object::makeSphere(nullptr, nullptr, nullptr, 10);
+            spheres[0] = allocator.make(Sphere(0, nullptr, nullptr, nullptr, 1));
+            spheres[1] = allocator.make(Sphere(1, nullptr, nullptr, nullptr, 10));
 
-            std::vector<Instance *> small = { makeInstance(spheres, 1, nullptr, Vector<Float, 3>(1, 0, 0)), makeInstance(spheres + 1, 1) };
-            std::vector<Instance *> large = { makeInstance(spheres + 1, 1), makeInstance(spheres, 1, nullptr, Vector<Float, 3>(1, 0, 0)) };
+            std::vector<Instance *> small = {makeInstance(spheres, 1, nullptr, Vector<Float, 3>(1, 0, 0)), makeInstance(spheres + 1, 1)};
+            std::vector<Instance *> large = {makeInstance(spheres + 1, 1), makeInstance(spheres, 1, nullptr, Vector<Float, 3>(1, 0, 0))};
 
             EXPECT_NEAR(Builder::computeSceneRadius(small), 10, tolerances::ACCUMULATED);
             EXPECT_NEAR(Builder::computeSceneRadius(large), 10, tolerances::ACCUMULATED);
         }
 
         TEST_F(BuilderTest, OctahedralWeightsFollowTexelAverages) {
-            Float values[4] = { 1, 1, 2, 4 };
+            Vector<Float, 1> pixels[4] = {Vector<Float, 1>(1), Vector<Float, 1>(1), Vector<Float, 1>(2), Vector<Float, 1>(4)};
 
-            Background background = makeBackground(true, values, 2, 2);
+            BackgroundPointer background = makeBackground(true, 2, 2, pixels);
 
             std::vector<Float> conditionalCDF, marginalCDF;
 
@@ -1179,9 +1220,9 @@ namespace lambda {
         }
 
         TEST_F(BuilderTest, EquirectangularWeightsRowsByJacobian) {
-            Float values[8] = { 1, 1, 1, 1, 1, 1, 1, 1 };
+            Vector<Float, 1> pixels[8] = {Vector<Float, 1>(1), Vector<Float, 1>(1), Vector<Float, 1>(1), Vector<Float, 1>(1), Vector<Float, 1>(1), Vector<Float, 1>(1), Vector<Float, 1>(1), Vector<Float, 1>(1)};
 
-            Background background = makeBackground(false, values, 2, 4);
+            BackgroundPointer background = makeBackground(false, 2, 4, pixels);
 
             std::vector<Float> conditionalCDF, marginalCDF;
 
@@ -1195,7 +1236,7 @@ namespace lambda {
             Float total = 0;
 
             for (int y = 0; y < 4; y++) {
-                weights[y] = 2 * background.jacobian((Float(y) + Float(0.5)) / 4);
+                weights[y] = 2 * background.getJacobian((Float(y) + Float(0.5)) / 4);
                 total += weights[y];
             }
 
@@ -1209,9 +1250,9 @@ namespace lambda {
         }
 
         TEST_F(BuilderTest, ZeroRowsFallBackToUniformConditional) {
-            Float values[4] = { 0, 0, 1, 1 };
+            Vector<Float, 1> pixels[4] = {Vector<Float, 1>(), Vector<Float, 1>(), Vector<Float, 1>(1), Vector<Float, 1>(1)};
 
-            Background background = makeBackground(true, values, 2, 2);
+            BackgroundPointer background = makeBackground(true, 2, 2, pixels);
 
             std::vector<Float> conditionalCDF, marginalCDF;
 
@@ -1224,9 +1265,9 @@ namespace lambda {
         }
 
         TEST_F(BuilderTest, BlackBackgroundFallsBackToUniform) {
-            Float values[4] = { 0, 0, 0, 0 };
+            Vector<Float, 1> pixels[4] = {Vector<Float, 1>(), Vector<Float, 1>(), Vector<Float, 1>(), Vector<Float, 1>()};
 
-            Background background = makeBackground(true, values, 2, 2);
+            BackgroundPointer background = makeBackground(true, 2, 2, pixels);
 
             std::vector<Float> conditionalCDF, marginalCDF;
 
@@ -1237,7 +1278,7 @@ namespace lambda {
         }
 
         TEST_F(BuilderTest, ConstantBackgroundHasSingleEntry) {
-            Background background = Background::makeOctahedral(makeSpectrumTexture(3), Vector<Float, 3>());
+            BackgroundPointer background = allocator.make(OctahedralBackground(makeSpectrumTexture(3), Vector<Float, 3>()));
 
             std::vector<Float> conditionalCDF, marginalCDF;
 
@@ -1263,7 +1304,7 @@ namespace lambda {
         TEST_F(DispatcherTest, RendersEveryPixelAndReportsProgress) {
             Film * film = makeFilm(4, 4);
 
-            Background backgrounds[1] = { makeConstantBackground(1) };
+            BackgroundPointer backgrounds[1] = {makeConstantBackground(1)};
 
             Scene scene = makeScene({}, {}, backgrounds, 1);
 
@@ -1277,7 +1318,7 @@ namespace lambda {
             EXPECT_NE(output.str().find("lambda: 100% complete"), std::string::npos);
 
             for (int j = 0; j < 4; j++)
-                for (int i = 0; i < 4; i++) EXPECT_GT(film->getPixel(i, j)[1], 0);
+                for (int i = 0; i < 4; i++) EXPECT_GT((*film)(i, j)[1], 0);
         }
 
         class WriterTest : public IOTest {
@@ -1306,26 +1347,6 @@ namespace lambda {
                 }
         };
 
-        class ParserTest : public IOTest {
-            protected:
-                Integrator * parse(const std::string & scene) { return Parser::parseLRD(writeFile("scene.lrd", scene), allocator); }
-
-                std::string parseFailure(const std::string & scene) {
-                    std::string path = writeFile("scene.lrd", scene);
-
-                    try {
-                        Parser::parseLRD(path, allocator);
-                    }
-                    catch (const FileError & error) {
-                        std::string message = error.format("");
-
-                        return message.substr(message.find(path) + path.size() + 1);
-                    }
-
-                    return "no error";
-                }
-        };
-
         TEST_F(WriterTest, RejectsUnknownExtension) {
             Integrator integrator;
 
@@ -1344,106 +1365,6 @@ namespace lambda {
             catch (const FileError & error) {
                 EXPECT_EQ(error.format("lambda"), "image.txt: invalid file extension");
             }
-        }
-
-        TEST_F(ParserTest, DefaultsOutputToExrBesideInput) {
-            char program[] = "lambda";
-            char scene[] = "scenes/box.lrd";
-
-            char * argv[] = { program, scene };
-
-            std::string parsedProgram, input, output;
-
-            Parser::parseArguments(2, argv, parsedProgram, input, output);
-
-            EXPECT_EQ(parsedProgram, "lambda");
-            EXPECT_EQ(input, "scenes/box.lrd");
-            EXPECT_EQ(output, "scenes/box.exr");
-        }
-
-        TEST_F(ParserTest, DefaultOutputKeepsInputStemCase) {
-            char program[] = "lambda";
-            char scene[] = "BOX.LRD";
-
-            char * argv[] = { program, scene };
-
-            std::string parsedProgram, input, output;
-
-            Parser::parseArguments(2, argv, parsedProgram, input, output);
-
-            EXPECT_EQ(output, "BOX.exr");
-        }
-
-        TEST_F(ParserTest, AcceptsExplicitOutputFormats) {
-            char program[] = "lambda";
-            char scene[] = "box.lrd";
-            char outputs[4][16] = { "image.exr", "image.pfm", "image.png", "IMAGE.PNG" };
-
-            for (int i = 0; i < 4; i++) {
-                char * argv[] = { program, scene, outputs[i] };
-
-                std::string parsedProgram, input, output;
-
-                Parser::parseArguments(3, argv, parsedProgram, input, output);
-
-                EXPECT_EQ(input, "box.lrd");
-                EXPECT_EQ(output, outputs[i]);
-            }
-        }
-
-        TEST_F(ParserTest, RejectsWrongArgumentCount) {
-            char program[] = "lambda";
-            char scene[] = "box.lrd";
-            char image[] = "image.exr";
-            char extra[] = "extra";
-
-            std::string parsedProgram, input, output;
-
-            char * none[] = { program };
-            char * excessive[] = { program, scene, image, extra };
-
-            EXPECT_THROW(Parser::parseArguments(0, none, parsedProgram, input, output), Error);
-            EXPECT_THROW(Parser::parseArguments(1, none, parsedProgram, input, output), Error);
-            EXPECT_THROW(Parser::parseArguments(4, excessive, parsedProgram, input, output), Error);
-        }
-
-        TEST_F(ParserTest, RecordsProgramEvenWhenArgumentsAreInvalid) {
-            char program[] = "lambda";
-
-            char * argv[] = { program };
-
-            std::string parsedProgram, input, output;
-
-            EXPECT_THROW(Parser::parseArguments(1, argv, parsedProgram, input, output), Error);
-
-            EXPECT_EQ(parsedProgram, "lambda");
-        }
-
-        TEST_F(ParserTest, RejectsInputWithWrongExtension) {
-            char program[] = "lambda";
-            char scene[] = "box.txt";
-
-            char * argv[] = { program, scene };
-
-            std::string parsedProgram, input, output;
-
-            EXPECT_THROW(Parser::parseArguments(2, argv, parsedProgram, input, output), FileError);
-        }
-
-        TEST_F(ParserTest, RejectsOutputWithWrongExtension) {
-            char program[] = "lambda";
-            char scene[] = "box.lrd";
-            char image[] = "image.jpg";
-
-            char * argv[] = { program, scene, image };
-
-            std::string parsedProgram, input, output;
-
-            EXPECT_THROW(Parser::parseArguments(3, argv, parsedProgram, input, output), FileError);
-        }
-
-        TEST_F(ParserTest, MissingSceneFileIsReported) {
-            EXPECT_THROW(Parser::parseLRD("missing-scene-file.lrd", allocator), FileError);
         }
 
         TEST_F(WriterTest, PFMHasHeaderAndLinearRGBRowsFromBottomToTop) {
@@ -1477,7 +1398,7 @@ namespace lambda {
 
                     ASSERT_TRUE(file.good());
 
-                    Vector<float, 3> expected = film->getSpace()->toRGB(film->getPixel(i, j));
+                    Vector<float, 3> expected = film->getSpace()->toRGB((*film)(i, j));
 
                     for (int k = 0; k < 3; k++) EXPECT_EQ(stored[k], expected[k]);
                 }
@@ -1526,23 +1447,25 @@ namespace lambda {
 
             Writer::writeImage(path, &integrator, 0);
 
+            Float ditheredLevel = 1;
+
             int width, height, channels;
 
-            unsigned char * pixels = stbi_load(path.c_str(), &width, &height, &channels, 3);
+            unsigned char * data = stbi_load(path.c_str(), &width, &height, &channels, 3);
 
-            ASSERT_NE(pixels, nullptr);
+            ASSERT_NE(data, nullptr);
 
             EXPECT_EQ(width, 3);
             EXPECT_EQ(height, 2);
 
             for (int j = 0; j < 2; j++)
                 for (int i = 0; i < 3; i++) {
-                    Vector<Float, 3> color = ColorSpace::sRGB()->toRGB(film->getPixel(i, j));
+                    Vector<Float, 3> color = ColorSpace::sRGB()->toRGB((*film)(i, j));
 
-                    for (int k = 0; k < 3; k++) EXPECT_NEAR(Float(pixels[(j * 3 + i) * 3 + k]), utils::sRGBEncode(utils::clamp(color[k], Float(0), Float(1))) * 255, 1);
+                    for (int k = 0; k < 3; k++) EXPECT_NEAR(Float(data[(j * 3 + i) * 3 + k]), utils::sRGBEncode(utils::clamp(color[k], Float(0), Float(1))) * 255, ditheredLevel);
                 }
 
-            stbi_image_free(pixels);
+            stbi_image_free(data);
         }
 
         TEST_F(WriterTest, EXRStoresHalfPrecisionRGBRowsFromTopToBottom) {
@@ -1565,7 +1488,7 @@ namespace lambda {
 
             for (int j = 0; j < 2; j++)
                 for (int i = 0; i < 3; i++) {
-                    Vector<float, 3> expected = film->getSpace()->toRGB(film->getPixel(i, j));
+                    Vector<float, 3> expected = film->getSpace()->toRGB((*film)(i, j));
 
                     for (int k = 0; k < 3; k++) EXPECT_NEAR(rgba[(j * 3 + i) * 4 + k], expected[k], tolerances::COARSE * std::fmax(Float(1), expected[k]));
                 }
@@ -1598,6 +1521,140 @@ namespace lambda {
             EXPECT_THROW(Writer::writeImage("missing-directory/image.exr", &integrator, 0), FileError);
         }
 
+        class ParserTest : public IOTest {
+            protected:
+                const std::string header = "Render srgb 4 4 1 0 400 700 0\nCamera spherical none (0 0 0) (0 0 -1) (0 1 0)\n";
+                const std::string viewHeader = "Render srgb 8 8 16 1 360 830 0\nCamera perspective none (0 0 0) (0 0 -1) (0 1 0) 0.2\n";
+
+                Integrator * parse(const std::string & scene) { return Parser::parseLRD(writeFile("scene.lrd", scene), allocator); }
+
+                template <typename T>
+                static void appendBinary(std::string & content, T value, bool bigEndian) {
+                    char bytes[sizeof(T)];
+
+                    std::memcpy(bytes, &value, sizeof(T));
+
+                    if (bigEndian) std::reverse(bytes, bytes + sizeof(T));
+
+                    content.append(bytes, sizeof(T));
+                }
+
+                std::string parseFailure(const std::string & scene) {
+                    std::string path = writeFile("scene.lrd", scene);
+
+                    try {
+                        Parser::parseLRD(path, allocator);
+                    }
+                    catch (const FileError & error) {
+                        std::string message = relativeToTemporaryDirectory(error.format(""));
+
+                        return message.rfind("scene.lrd:", 0) == 0 ? message.substr(10) : message;
+                    }
+
+                    return "no error";
+                }
+        };
+
+        TEST_F(ParserTest, DefaultsOutputToExrBesideInput) {
+            char program[] = "lambda";
+            char scene[] = "scenes/box.lrd";
+
+            char * argv[] = {program, scene};
+
+            std::string parsedProgram, input, output;
+
+            Parser::parseArguments(2, argv, parsedProgram, input, output);
+
+            EXPECT_EQ(parsedProgram, "lambda");
+            EXPECT_EQ(input, "scenes/box.lrd");
+            EXPECT_EQ(output, "scenes/box.exr");
+        }
+
+        TEST_F(ParserTest, DefaultOutputKeepsInputStemCase) {
+            char program[] = "lambda";
+            char scene[] = "BOX.LRD";
+
+            char * argv[] = {program, scene};
+
+            std::string parsedProgram, input, output;
+
+            Parser::parseArguments(2, argv, parsedProgram, input, output);
+
+            EXPECT_EQ(output, "BOX.exr");
+        }
+
+        TEST_F(ParserTest, AcceptsExplicitOutputFormats) {
+            char program[] = "lambda";
+            char scene[] = "box.lrd";
+            char outputs[4][16] = {"image.exr", "image.pfm", "image.png", "IMAGE.PNG"};
+
+            for (int i = 0; i < 4; i++) {
+                char * argv[] = {program, scene, outputs[i]};
+
+                std::string parsedProgram, input, output;
+
+                Parser::parseArguments(3, argv, parsedProgram, input, output);
+
+                EXPECT_EQ(input, "box.lrd");
+                EXPECT_EQ(output, outputs[i]);
+            }
+        }
+
+        TEST_F(ParserTest, RejectsWrongArgumentCount) {
+            char program[] = "lambda";
+            char scene[] = "box.lrd";
+            char image[] = "image.exr";
+            char extra[] = "extra";
+
+            std::string parsedProgram, input, output;
+
+            char * none[] = {program};
+            char * excessive[] = {program, scene, image, extra};
+
+            EXPECT_THROW(Parser::parseArguments(0, none, parsedProgram, input, output), Error);
+            EXPECT_THROW(Parser::parseArguments(1, none, parsedProgram, input, output), Error);
+            EXPECT_THROW(Parser::parseArguments(4, excessive, parsedProgram, input, output), Error);
+        }
+
+        TEST_F(ParserTest, RecordsProgramEvenWhenArgumentsAreInvalid) {
+            char program[] = "lambda";
+
+            char * argv[] = {program};
+
+            std::string parsedProgram, input, output;
+
+            EXPECT_THROW(Parser::parseArguments(1, argv, parsedProgram, input, output), Error);
+
+            EXPECT_EQ(parsedProgram, "lambda");
+        }
+
+        TEST_F(ParserTest, RejectsInputWithWrongExtension) {
+            char program[] = "lambda";
+            char scene[] = "box.txt";
+
+            char * argv[] = {program, scene};
+
+            std::string parsedProgram, input, output;
+
+            EXPECT_THROW(Parser::parseArguments(2, argv, parsedProgram, input, output), FileError);
+        }
+
+        TEST_F(ParserTest, RejectsOutputWithWrongExtension) {
+            char program[] = "lambda";
+            char scene[] = "box.lrd";
+            char image[] = "image.jpg";
+
+            char * argv[] = {program, scene, image};
+
+            std::string parsedProgram, input, output;
+
+            EXPECT_THROW(Parser::parseArguments(3, argv, parsedProgram, input, output), FileError);
+        }
+
+        TEST_F(ParserTest, MissingSceneFileIsReported) {
+            EXPECT_THROW(Parser::parseLRD("missing-scene-file.lrd", allocator), FileError);
+        }
+
         TEST_F(ParserTest, ParsesRenderConfiguration) {
             Integrator * integrator = parse("Render srgb 4 2 16 3 400 700 7\nCamera perspective none (0 0 5) (0 0 0) (0 1 0) 1.0\n");
 
@@ -1623,9 +1680,9 @@ namespace lambda {
             Integrator * orthographic = parse("Render srgb 2 2 1 0 400 700 0\nCamera orthographic none (0 0 5) (0 0 0) (0 1 0) 4\n");
             Integrator * spherical = parse("Render srgb 2 2 1 0 400 700 0\nCamera spherical none (0 0 5) (0 0 0) (0 1 0)\n");
 
-            expectNear(perspective->getCamera()->getRay(Float(0.5), Float(0.5), lambdas).getDirection(), Vector<Float, 3>(0, 0, -1));
-            expectNear(orthographic->getCamera()->getRay(0, 0, lambdas).getOrigin(), Vector<Float, 3>(-2, 2, 5));
-            expectNear(spherical->getCamera()->getRay(Float(0.5), 0, lambdas).getDirection(), Vector<Float, 3>(0, 1, 0));
+            expectNear(perspective->getCamera().getRay(Float(0.5), Float(0.5), lambdas).getDirection(), Vector<Float, 3>(0, 0, -1));
+            expectNear(orthographic->getCamera().getRay(0, 0, lambdas).getOrigin(), Vector<Float, 3>(-2, 2, 5));
+            expectNear(spherical->getCamera().getRay(Float(0.5), 0, lambdas).getDirection(), Vector<Float, 3>(0, 1, 0));
         }
 
         TEST_F(ParserTest, IgnoresBlankLinesAndComments) {
@@ -1640,7 +1697,7 @@ namespace lambda {
             render(*integrator);
 
             for (int j = 0; j < 4; j++)
-                for (int i = 0; i < 4; i++) expectEqual(integrator->getFilm()->getPixel(i, j), Vector<Float, 3>());
+                for (int i = 0; i < 4; i++) expectEqual((*integrator->getFilm())(i, j), Vector<Float, 3>());
         }
 
         TEST_F(ParserTest, UniformBackgroundRendersItsRadiance) {
@@ -1648,7 +1705,7 @@ namespace lambda {
 
             render(*integrator);
 
-            expectMeanLuminance(*integrator->getFilm(), Float(1.5));
+            expectUniformLuminance(*integrator->getFilm(), Float(1.5));
         }
 
         TEST_F(ParserTest, EmissiveInstanceRendersItsEmission) {
@@ -1656,7 +1713,7 @@ namespace lambda {
 
             render(*integrator);
 
-            expectMeanLuminance(*integrator->getFilm(), 2);
+            expectUniformLuminance(*integrator->getFilm(), 2);
         }
 
         TEST_F(ParserTest, InstanceMaterialOverridesObjectMaterial) {
@@ -1664,7 +1721,7 @@ namespace lambda {
 
             render(*integrator);
 
-            expectMeanLuminance(*integrator->getFilm(), 2);
+            expectUniformLuminance(*integrator->getFilm(), 2);
         }
 
         TEST_F(ParserTest, ObjectGroupCanBeInstancedRepeatedly) {
@@ -1702,7 +1759,7 @@ namespace lambda {
         }
 
         TEST_F(ParserTest, RejectsSceneWithoutCamera) {
-            EXPECT_EQ(parseFailure("Render srgb 4 4 1 0 400 700 0\n"), "1:1: expected \"Camera\"");
+            EXPECT_EQ(parseFailure("Render srgb 4 4 1 0 400 700 0\n"), "1:30: expected \"Camera\"");
         }
 
         TEST_F(ParserTest, RejectsEmptyScene) {
@@ -1739,6 +1796,656 @@ namespace lambda {
 
         TEST_F(ParserTest, ReportsLineAndColumnOfMalformedValue) {
             EXPECT_EQ(parseFailure("Render srgb four 4 1 0 400 700 0\n"), "1:13: 'width' is missing or invalid");
+        }
+
+        TEST_F(ParserTest, TriangleFromArraysRendersEmission) {
+            Integrator * integrator = parse(viewHeader + "Material lamp emissive 2.0\nObject wall triangle lamp none none [ (-10 -10 -5) (10 -10 -5) (0 10 -5) ] [] [] [ (0 1 2) ]\nInstance wall none none none (0 0 0) (0 0 0) (1 1 1)\n");
+
+            render(*integrator);
+
+            expectUniformLuminance(*integrator->getFilm(), 2);
+        }
+
+        TEST_F(ParserTest, TriangleWithNormalsAndTextureCoordinatesRendersEmission) {
+            Integrator * integrator = parse(viewHeader + "Material lamp emissive 2.0\nObject wall triangle lamp none none [ (-10 -10 -5) (10 -10 -5) (0 10 -5) ] [ (0 0 1) (0 0 1) (0 0 1) ] [ (0 0) (1 0) (0 1) ] [ (0 1 2) ]\nInstance wall none none none (0 0 0) (0 0 0) (1 1 1)\n");
+
+            render(*integrator);
+
+            expectUniformLuminance(*integrator->getFilm(), 2);
+        }
+
+        TEST_F(ParserTest, PatchFromArraysRendersEmission) {
+            Integrator * integrator = parse(viewHeader + "Material lamp emissive 2.0\nObject wall patch lamp none none [ (-10 -10 -5) (10 -10 -5) (10 10 -5) (-10 10 -5) ] [] [] [ (0 1 2 3) ]\nInstance wall none none none (0 0 0) (0 0 0) (1 1 1)\n");
+
+            render(*integrator);
+
+            expectUniformLuminance(*integrator->getFilm(), 2);
+        }
+
+        TEST_F(ParserTest, PatchWithNormalsAndTextureCoordinatesRendersEmission) {
+            Integrator * integrator = parse(viewHeader + "Material lamp emissive 2.0\nObject wall patch lamp none none [ (-10 -10 -5) (10 -10 -5) (10 10 -5) (-10 10 -5) ] [ (0 0 1) (0 0 1) (0 0 1) (0 0 1) ] [ (0 0) (1 0) (1 1) (0 1) ] [ (0 1 2 3) ]\nInstance wall none none none (0 0 0) (0 0 0) (1 1 1)\n");
+
+            render(*integrator);
+
+            expectUniformLuminance(*integrator->getFilm(), 2);
+        }
+
+        TEST_F(ParserTest, DiskRendersEmissionFromBothSides) {
+            Integrator * integrator = parse("Render srgb 8 8 16 1 360 830 0\nCamera perspective none (0 5 0) (0 0 0) (0 0 -1) 0.2\nMaterial lamp emissive 2.0\nObject plate disk lamp none none 10.0\nInstance plate none none none (0 0 0) (0 0 0) (1 1 1)\n");
+
+            render(*integrator);
+
+            expectUniformLuminance(*integrator->getFilm(), 2);
+        }
+
+        TEST_F(ParserTest, CylinderRendersEmissionFromInside) {
+            Integrator * integrator = parse(viewHeader + "Material lamp emissive 2.0\nObject tube cylinder lamp none none 10.0 100.0\nInstance tube none none none (0 0 0) (0 0 0) (1 1 1)\n");
+
+            render(*integrator);
+
+            expectUniformLuminance(*integrator->getFilm(), 2);
+        }
+
+        TEST_F(ParserTest, ObjMeshQuadSplitsIntoTriangles) {
+            std::string mesh = writeFile("quad.obj", "# a wall\nv -10 -10 -5\nv 10 -10 -5\nv 10 10 -5\nv -10 10 -5\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nvn 0 0 1\nf 1/1/1 2/2/1 3/3/1 4/4/1\n");
+
+            Integrator * integrator = parse(viewHeader + "Material lamp emissive 2.0\nObject wall triangle lamp none none " + mesh + "\nInstance wall none none none (0 0 0) (0 0 0) (1 1 1)\n");
+
+            render(*integrator);
+
+            expectUniformLuminance(*integrator->getFilm(), 2);
+        }
+
+        TEST_F(ParserTest, ObjMeshQuadLoadsAsPatch) {
+            std::string mesh = writeFile("quad.obj", "v -10 -10 -5\nv 10 -10 -5\nv 10 10 -5\nv -10 10 -5\nf 1 2 3 4\n");
+
+            Integrator * integrator = parse(viewHeader + "Material lamp emissive 2.0\nObject wall patch lamp none none " + mesh + "\nInstance wall none none none (0 0 0) (0 0 0) (1 1 1)\n");
+
+            render(*integrator);
+
+            expectUniformLuminance(*integrator->getFilm(), 2);
+        }
+
+        TEST_F(ParserTest, ObjMeshSupportsNegativeIndicesAndMissingTextureCoordinates) {
+            std::string mesh = writeFile("wall.obj", "v -10 -10 -5\nv 10 -10 -5\nv 0 10 -5\nvn 0 0 1\nf -3//-1 -2//-1 -1//-1\n");
+
+            Integrator * integrator = parse(viewHeader + "Material lamp emissive 2.0\nObject wall triangle lamp none none " + mesh + "\nInstance wall none none none (0 0 0) (0 0 0) (1 1 1)\n");
+
+            render(*integrator);
+
+            expectUniformLuminance(*integrator->getFilm(), 2);
+        }
+
+        TEST_F(ParserTest, ObjMeshIgnoresUnrecognizedDirectives) {
+            std::string mesh = writeFile("wall.obj", "mtllib wall.mtl\no wall\ng group\ns off\nusemtl none\nv -10 -10 -5\nv 10 -10 -5\nv 0 10 -5\nl 1 2\nf 1 2 3\n");
+
+            Integrator * integrator = parse(viewHeader + "Material lamp emissive 2.0\nObject wall triangle lamp none none " + mesh + "\nInstance wall none none none (0 0 0) (0 0 0) (1 1 1)\n");
+
+            render(*integrator);
+
+            expectUniformLuminance(*integrator->getFilm(), 2);
+        }
+
+        TEST_F(ParserTest, PlyAsciiMeshWithAttributesRendersEmission) {
+            std::string mesh = writeFile("quad.ply", "ply\nformat ascii 1.0\ncomment a wall\nelement vertex 4\nproperty float x\nproperty float y\nproperty float z\nproperty float nx\nproperty float ny\nproperty float nz\nproperty float s\nproperty float t\nelement face 1\nproperty list uchar int vertex_indices\nend_header\n-10 -10 -5 0 0 1 0 0\n10 -10 -5 0 0 1 1 0\n10 10 -5 0 0 1 1 1\n-10 10 -5 0 0 1 0 1\n4 0 1 2 3\n");
+
+            Integrator * triangles = parse(viewHeader + "Material lamp emissive 2.0\nObject wall triangle lamp none none " + mesh + "\nInstance wall none none none (0 0 0) (0 0 0) (1 1 1)\n");
+
+            render(*triangles);
+
+            expectUniformLuminance(*triangles->getFilm(), 2);
+
+            Integrator * patches = parse(viewHeader + "Material lamp emissive 2.0\nObject wall patch lamp none none " + mesh + "\nInstance wall none none none (0 0 0) (0 0 0) (1 1 1)\n");
+
+            render(*patches);
+
+            expectUniformLuminance(*patches->getFilm(), 2);
+        }
+
+        TEST_F(ParserTest, PlyBinaryMeshRendersEmission) {
+            std::string content = "ply\nformat binary_little_endian 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nelement face 1\nproperty list uchar int vertex_indices\nend_header\n";
+
+            float vertices[9] = {-10, -10, -5, 10, -10, -5, 0, 10, -5};
+
+            content.append(reinterpret_cast<const char *>(vertices), sizeof(vertices));
+
+            unsigned char count = 3;
+            int indices[3] = {0, 1, 2};
+
+            content.append(reinterpret_cast<const char *>(&count), sizeof(count));
+            content.append(reinterpret_cast<const char *>(indices), sizeof(indices));
+
+            std::string mesh = writeFile("wall.ply", content);
+
+            Integrator * integrator = parse(viewHeader + "Material lamp emissive 2.0\nObject wall triangle lamp none none " + mesh + "\nInstance wall none none none (0 0 0) (0 0 0) (1 1 1)\n");
+
+            render(*integrator);
+
+            expectUniformLuminance(*integrator->getFilm(), 2);
+        }
+
+        TEST_F(ParserTest, PlyAsciiMeshWithDoublesListsAndExtraElementsRendersEmission) {
+            std::string mesh = writeFile("wall.ply", "ply\nformat ascii 1.0\nelement vertex 3\nproperty double x\nproperty double y\nproperty double z\nproperty list uchar float junk\nelement edge 1\nproperty int a\nproperty list uchar int extras\nelement face 1\nproperty list uchar int vertex_indices\nend_header\n-10 -10 -5 2 0.5 0.25\n10 -10 -5 0\n0 10 -5 1 7\n0 2 5 6\n3 0 1 2\n");
+
+            Integrator * integrator = parse(viewHeader + "Material lamp emissive 2.0\nObject wall triangle lamp none none " + mesh + "\nInstance wall none none none (0 0 0) (0 0 0) (1 1 1)\n");
+
+            render(*integrator);
+
+            expectUniformLuminance(*integrator->getFilm(), 2);
+        }
+
+        TEST_F(ParserTest, PlyBinaryMeshWithDoublesListsAndExtraElementsRendersEmission) {
+            bool endianness[2] = {false, true};
+
+            for (bool bigEndian : endianness) {
+                std::string content = std::string("ply\nformat ") + (bigEndian ? "binary_big_endian" : "binary_little_endian") + " 1.0\nelement vertex 3\nproperty double x\nproperty double y\nproperty double z\nproperty list uchar float junk\nelement edge 1\nproperty int a\nproperty list uchar int extras\nelement face 1\nproperty list uchar int vertex_indices\nend_header\n";
+
+                double vertices[3][3] = { { -10, -10, -5 }, {10, -10, -5}, {0, 10, -5} };
+
+                for (int i = 0; i < 3; i++) {
+                    for (int j = 0; j < 3; j++) appendBinary(content, vertices[i][j], bigEndian);
+
+                    appendBinary(content, static_cast<unsigned char>(i == 0 ? 2 : 0), bigEndian);
+
+                    if (i == 0) {
+                        appendBinary(content, Float(0.5), bigEndian);
+                        appendBinary(content, Float(0.25), bigEndian);
+                    }
+                }
+
+                appendBinary(content, int(0), bigEndian);
+                appendBinary(content, static_cast<unsigned char>(2), bigEndian);
+                appendBinary(content, int(5), bigEndian);
+                appendBinary(content, int(6), bigEndian);
+
+                appendBinary(content, static_cast<unsigned char>(3), bigEndian);
+                appendBinary(content, int(0), bigEndian);
+                appendBinary(content, int(1), bigEndian);
+                appendBinary(content, int(2), bigEndian);
+
+                std::string mesh = writeFile(bigEndian ? "big.ply" : "little.ply", content);
+
+                Integrator * integrator = parse(viewHeader + "Material lamp emissive 2.0\nObject wall triangle lamp none none " + mesh + "\nInstance wall none none none (0 0 0) (0 0 0) (1 1 1)\n");
+
+                render(*integrator);
+
+                expectUniformLuminance(*integrator->getFilm(), 2);
+            }
+        }
+
+        TEST_F(ParserTest, InlineSpectrumDefinesEmission) {
+            Integrator * integrator = parse(viewHeader + "Material lamp emissive ( 0 2 1000 2 )\nObject shell sphere lamp none none 10.0\nInstance shell none none none (0 0 0) (0 0 0) (1 1 1)\n");
+
+            render(*integrator);
+
+            expectUniformLuminance(*integrator->getFilm(), 2);
+        }
+
+        TEST_F(ParserTest, SpectrumFileDefinesEmission) {
+            std::string spectrum = writeFile("flat.spd", "# a flat spectrum\n0 2.0\n1000 2.0 # end\n");
+
+            Integrator * integrator = parse(viewHeader + "Material lamp emissive " + spectrum + "\nObject shell sphere lamp none none 10.0\nInstance shell none none none (0 0 0) (0 0 0) (1 1 1)\n");
+
+            render(*integrator);
+
+            expectUniformLuminance(*integrator->getFilm(), 2);
+        }
+
+        TEST_F(ParserTest, ScalarTexturesComposeIntoEmission) {
+            Integrator * scaled = parse(viewHeader + "Texture one scalar constant 1.0\nTexture three scalar constant 3.0\nTexture product scalar scale one three\nMaterial lamp emissive product\nObject shell sphere lamp none none 10.0\nInstance shell none none none (0 0 0) (0 0 0) (1 1 1)\n");
+            Integrator * mixed = parse(viewHeader + "Texture one scalar constant 1.0\nTexture three scalar constant 3.0\nTexture blend scalar mix one three 0.5\nMaterial lamp emissive blend\nObject shell sphere lamp none none 10.0\nInstance shell none none none (0 0 0) (0 0 0) (1 1 1)\n");
+
+            render(*scaled);
+            render(*mixed);
+
+            expectUniformLuminance(*scaled->getFilm(), 3);
+            expectUniformLuminance(*mixed->getFilm(), 2);
+        }
+
+        TEST_F(ParserTest, SpectrumTexturesComposeIntoEmission) {
+            Integrator * scaled = parse(viewHeader + "Texture one spectrum constant 1.0\nTexture two spectrum constant 2.0\nTexture product spectrum scale one two\nMaterial lamp emissive product\nObject shell sphere lamp none none 10.0\nInstance shell none none none (0 0 0) (0 0 0) (1 1 1)\n");
+            Integrator * mixed = parse(viewHeader + "Texture one spectrum constant 1.0\nTexture three spectrum constant 3.0\nTexture factor scalar constant 0.5\nTexture blend spectrum mix one three factor\nMaterial lamp emissive blend\nObject shell sphere lamp none none 10.0\nInstance shell none none none (0 0 0) (0 0 0) (1 1 1)\n");
+            Integrator * wrapped = parse(viewHeader + "Texture value scalar constant 2.0\nTexture lifted spectrum scalar value\nMaterial lamp emissive lifted\nObject shell sphere lamp none none 10.0\nInstance shell none none none (0 0 0) (0 0 0) (1 1 1)\n");
+
+            render(*scaled);
+            render(*mixed);
+            render(*wrapped);
+
+            expectUniformLuminance(*scaled->getFilm(), 2);
+            expectUniformLuminance(*mixed->getFilm(), 2);
+            expectUniformLuminance(*wrapped->getFilm(), 2);
+        }
+
+        TEST_F(ParserTest, PNGScalarImageTextureDefinesEmission) {
+            std::string image = makePath("gray.png");
+
+            unsigned char pixel[3] = {128, 128, 128};
+
+            ASSERT_NE(stbi_write_png(image.c_str(), 1, 1, 3, pixel, 3), 0);
+
+            Integrator * integrator = parse(viewHeader + "Texture gray scalar image " + image + " 1.0 1.0 0.0 0.0\nMaterial lamp emissive gray\nObject shell sphere lamp none none 10.0\nInstance shell none none none (0 0 0) (0 0 0) (1 1 1)\n");
+
+            render(*integrator);
+
+            expectUniformLuminance(*integrator->getFilm(), Float(128) / 255);
+        }
+
+        TEST_F(ParserTest, HDRScalarImageTextureKeepsLinearValues) {
+            std::string image = makePath("gray.hdr");
+
+            float pixel[3] = {Float(0.75), Float(0.75), Float(0.75)};
+
+            ASSERT_NE(stbi_write_hdr(image.c_str(), 1, 1, 3, pixel), 0);
+
+            Integrator * integrator = parse(viewHeader + "Texture gray scalar image " + image + " 1.0 1.0 0.0 0.0\nMaterial lamp emissive gray\nObject shell sphere lamp none none 10.0\nInstance shell none none none (0 0 0) (0 0 0) (1 1 1)\n");
+
+            render(*integrator);
+
+            expectUniformLuminance(*integrator->getFilm(), Float(0.75), Float(0.3));
+        }
+
+        TEST_F(ParserTest, EXRScalarImageTextureKeepsLinearValues) {
+            std::string image = makePath("gray.exr");
+
+            float pixel[3] = {Float(0.5), Float(0.5), Float(0.5)};
+
+            const char * error = nullptr;
+
+            ASSERT_EQ(SaveEXR(pixel, 1, 1, 3, 0, image.c_str(), &error), TINYEXR_SUCCESS);
+
+            Integrator * integrator = parse(viewHeader + "Texture gray scalar image " + image + " 1.0 1.0 0.0 0.0\nMaterial lamp emissive gray\nObject shell sphere lamp none none 10.0\nInstance shell none none none (0 0 0) (0 0 0) (1 1 1)\n");
+
+            render(*integrator);
+
+            expectUniformLuminance(*integrator->getFilm(), Float(0.5), Float(0.3));
+        }
+
+        TEST_F(ParserTest, SpectrumImageTextureRendersWhenUpsamplingIsAvailable) {
+            if (!ColorSpace::sRGB()->hasUpsampling()) GTEST_SKIP();
+
+            std::string image = makePath("color.png");
+
+            unsigned char pixel[3] = {200, 120, 60};
+
+            ASSERT_NE(stbi_write_png(image.c_str(), 1, 1, 3, pixel, 3), 0);
+
+            Integrator * integrator = parse(viewHeader + "Texture color spectrum image " + image + " 1.0 1.0 0.0 0.0\nMaterial lamp emissive color\nObject shell sphere lamp none none 10.0\nInstance shell none none none (0 0 0) (0 0 0) (1 1 1)\n");
+
+            render(*integrator);
+
+            EXPECT_GT((*integrator->getFilm())(4, 4)[1], 0);
+        }
+
+        TEST_F(ParserTest, SpectrumImageTextureIsRejectedWithoutUpsampling) {
+            if (ColorSpace::sRGB()->hasUpsampling()) GTEST_SKIP();
+
+            EXPECT_EQ(parseFailure(header + "Texture t spectrum image any.png 1.0 1.0 0.0 0.0\n"), "3:20: 'subtype' must be \"constant\", \"checker\", \"mix\", \"scalar\", or \"scale\", got \"image\"");
+        }
+
+        TEST_F(ParserTest, SpectrumImageInWiderGamutIsAccepted) {
+            if (!ColorSpace::sRGB()->hasUpsampling()) GTEST_SKIP();
+
+            const ColorSpace * gamuts[2] = {ColorSpace::Rec2020(), ColorSpace::ACES2065()};
+
+            for (const ColorSpace * gamut : gamuts) {
+                Film * film = makeFilm(gamut, 1, 1);
+
+                film->addSample(0, 0, SampledSpectrum<Float>(Float(0.5)), film->sampleLambdas(state));
+
+                Integrator integrator = makeIntegrator(film, &emptyScene);
+
+                std::string image = makePath(gamut == ColorSpace::Rec2020() ? "rec2020.exr" : "aces.exr");
+
+                Writer::writeImage(image, &integrator, 0);
+
+                Integrator * textured = parse(viewHeader + "Texture t spectrum image " + image + " 1.0 1.0 0.0 0.0\nMaterial lamp emissive t\nObject shell sphere lamp none none 10.0\nInstance shell none none none (0 0 0) (0 0 0) (1 1 1)\n");
+
+                render(*textured);
+
+                EXPECT_GT((*textured->getFilm())(4, 4)[1], 0);
+            }
+        }
+
+        TEST_F(ParserTest, RejectsSpectrumImageWithUnsupportedPrimaries) {
+            if (!ColorSpace::sRGB()->hasUpsampling()) GTEST_SKIP();
+
+            double chromaticities[8] = {0.95, 0.05, 0.0, 1.3, -0.1, -0.25, 0.3127, 0.3290};
+
+            ColorSpace wide(chromaticities);
+
+            Film * film = makeFilm(&wide, 1, 1);
+
+            film->addSample(0, 0, SampledSpectrum<Float>(Float(0.5)), film->sampleLambdas(state));
+
+            Integrator integrator = makeIntegrator(film, &emptyScene);
+
+            std::string image = makePath("wide.exr");
+
+            Writer::writeImage(image, &integrator, 0);
+
+            EXPECT_EQ(parseFailure(header + "Texture t spectrum image " + image + " 1.0 1.0 0.0 0.0\n"), "wide.exr: unsupported color space");
+        }
+
+        TEST_F(ParserTest, HomogeneousMediumAttenuatesByBeerLambert) {
+            Integrator * integrator = parse("Render srgb 4 4 16 1 360 830 0\nCamera perspective none (0 0 5) (0 0 0) (0 1 0) 0.001\nBackground octahedral 1.0 (0 0 0)\nMedium soot homogeneous 0.5 0.0 0.0 [] [] [] [] [] []\nObject ball sphere none none soot 1.0\nInstance ball none none none (0 0 0) (0 0 0) (1 1 1)\n");
+
+            render(*integrator);
+
+            expectUniformLuminance(*integrator->getFilm(), std::exp(Float(-1)));
+        }
+
+        TEST_F(ParserTest, ParsesComplexRefractionIndices) {
+            const char * indices[4] = {"1.5", "1.5+0.1i", "1.5+i", "2.0+3.5i"};
+
+            for (const char * index : indices) {
+                Integrator * integrator = parse(header + "Material m fresnel 1.0 " + index + " 0.0 0.0\n");
+
+                EXPECT_NE(integrator, nullptr);
+            }
+        }
+
+        TEST_F(ParserTest, ParsesComplexSpectrumLiteral) {
+            Integrator * integrator = parse(header + "Material m fresnel ( 0 1.0 1000 1.0 ) ( 0 1.5 500 1.6+0.01i 1000 1.4 ) 0.0 0.0\n");
+
+            EXPECT_NE(integrator, nullptr);
+        }
+
+        TEST_F(ParserTest, ParsesCoatedMaterial) {
+            Integrator * integrator = parse(header + "Material base fresnel 1.0 1.5 0.2 0.2\nMaterial film coated [1.3 1.4] [100 120] base\nObject ball sphere film none none 1.0\nInstance ball none none none (0 0 0) (0 0 0) (1 1 1)\n");
+
+            EXPECT_NE(integrator, nullptr);
+        }
+
+        TEST_F(ParserTest, ParsesBackgroundTypesAndRotation) {
+            Integrator * octahedral = parse(header + "Background octahedral 1.0 (0.1 0.2 0.3)\n");
+            Integrator * equirectangular = parse(header + "Background equirectangular 2.0 (0 1 0)\nBackground octahedral 1.0 (0 0 0)\n");
+
+            EXPECT_NE(octahedral, nullptr);
+            EXPECT_NE(equirectangular, nullptr);
+        }
+
+        TEST_F(ParserTest, RejectsUnknownCommand) {
+            EXPECT_EQ(parseFailure(header + "Frobnicate 1\n"), "3:1: expected \"Background\", \"Instance\", \"Material\", \"Medium\", \"Object\", or \"Texture\", got \"Frobnicate\"");
+        }
+
+        TEST_F(ParserTest, RejectsUnknownMaterialType) {
+            EXPECT_EQ(parseFailure(header + "Material m plastic 1.0\n"), "3:12: 'type' must be \"coated\", \"diffuse\", \"emissive\", or \"fresnel\", got \"plastic\"");
+        }
+
+        TEST_F(ParserTest, RejectsNegativeBackgroundEmission) {
+            EXPECT_EQ(parseFailure(header + "Background octahedral -1.0 (0 0 0)\n"), "3:23: 'emission' must be non-negative, got -1.000000");
+        }
+
+        TEST_F(ParserTest, RejectsDiffuseReflectanceAboveOne) {
+            EXPECT_EQ(parseFailure(header + "Material m diffuse 1.5 [] [] [] [] [] []\n"), "3:20: 'reflectance' must be at most 1.000000, got 1.500000");
+        }
+
+        TEST_F(ParserTest, RejectsNegativeEmission) {
+            EXPECT_EQ(parseFailure(header + "Material m emissive -1.0\n"), "3:21: 'emission' must be non-negative, got -1.000000");
+        }
+
+        TEST_F(ParserTest, RejectsFresnelRoughnessAboveOne) {
+            EXPECT_EQ(parseFailure(header + "Material m fresnel 1.0 1.5 2.0 0.0\n"), "3:28: 'alphaX' must be at most 1.000000, got 2.000000");
+        }
+
+        TEST_F(ParserTest, RejectsNonPositiveRefractionIndex) {
+            EXPECT_EQ(parseFailure(header + "Material m fresnel 1.0 0.0 0.0 0.0\n"), "3:24: 'n1' must be positive, got 0.000000");
+        }
+
+        TEST_F(ParserTest, RejectsPurelyImaginaryRefractionIndex) {
+            EXPECT_EQ(parseFailure(header + "Material m fresnel 1.0 2i 0.0 0.0\n"), "3:24: 'n1' must be positive, got 0.000000");
+        }
+
+        TEST_F(ParserTest, RejectsNegativeImaginaryRefractionIndex) {
+            EXPECT_EQ(parseFailure(header + "Material m fresnel 1.0 1.5-0.2i 0.0 0.0\n"), "3:24: 'n1' must have a non-negative imaginary component, got -0.200000");
+        }
+
+        TEST_F(ParserTest, RejectsCoatedWithoutLayers) {
+            EXPECT_EQ(parseFailure(header + "Material s fresnel 1.0 1.5 0.0 0.0\nMaterial m coated [] [] s\n"), "4:20: 'n' must have at least 1 entry, got 0");
+        }
+
+        TEST_F(ParserTest, RejectsCoatedLayerCountMismatch) {
+            EXPECT_EQ(parseFailure(header + "Material s fresnel 1.0 1.5 0.0 0.0\nMaterial m coated [1.3] [100 200] s\n"), "4:33: 'd' must have 1 entry, got 2");
+        }
+
+        TEST_F(ParserTest, RejectsCoatedWithNonFresnelSubstrate) {
+            EXPECT_EQ(parseFailure(header + "Material s diffuse 0.5 [] [] [] [] [] []\nMaterial m coated [1.3] [100] s\n"), "4:31: 'substrate' is not defined");
+        }
+
+        TEST_F(ParserTest, RejectsNegativeAbsorption) {
+            EXPECT_EQ(parseFailure(header + "Medium m homogeneous -1.0 0.1 0.0 [] [] [] [] [] []\n"), "3:22: 'sigmaA' must be non-negative, got -1.000000");
+        }
+
+        TEST_F(ParserTest, RejectsAsymmetryOutsideOpenInterval) {
+            EXPECT_EQ(parseFailure(header + "Medium m homogeneous 0.1 0.1 1.0 [] [] [] [] [] []\n"), "3:30: 'g' must be less than 1.000000, got 1.000000");
+        }
+
+        TEST_F(ParserTest, RejectsMixFactorOutsideUnitInterval) {
+            EXPECT_EQ(parseFailure(header + "Texture a scalar constant 1.0\nTexture m scalar mix a a 2.0\n"), "4:26: 'factor' must be at most 1.000000, got 2.000000");
+        }
+
+        TEST_F(ParserTest, RejectsZeroCheckerScale) {
+            EXPECT_EQ(parseFailure(header + "Texture t scalar checker 0.0 1.0 0.0 1.0 0.0 0.0\n"), "3:34: 'uScale' must be non-zero, got 0.000000");
+        }
+
+        TEST_F(ParserTest, RejectsPerlinRoughnessAboveOne) {
+            EXPECT_EQ(parseFailure(header + "Texture t scalar perlin 1.0 2.0 1\n"), "3:29: 'roughness' must be at most 1.000000, got 2.000000");
+        }
+
+        TEST_F(ParserTest, RejectsPerlinWithoutOctaves) {
+            EXPECT_EQ(parseFailure(header + "Texture t scalar perlin 1.0 0.5 0\n"), "3:33: 'octaves' must be at least 1, got 0");
+        }
+
+        TEST_F(ParserTest, RejectsNegativeWorleyFrequency) {
+            EXPECT_EQ(parseFailure(header + "Texture t scalar worley -1.0 0.5 1\n"), "3:25: 'frequency' must be non-negative, got -1.000000");
+        }
+
+        TEST_F(ParserTest, RejectsDuplicateTextureName) {
+            EXPECT_EQ(parseFailure(header + "Texture t scalar constant 1.0\nTexture t scalar constant 2.0\n"), "4:9: 'name' is already defined");
+        }
+
+        TEST_F(ParserTest, RejectsUndefinedTextureReference) {
+            EXPECT_EQ(parseFailure(header + "Texture m scalar scale missing 1.0\n"), "3:24: 'texture1' is not defined");
+        }
+
+        TEST_F(ParserTest, RejectsNegativeSphereRadius) {
+            EXPECT_EQ(parseFailure(header + "Object o sphere none none none -1.0\n"), "3:32: 'radius' must be positive, got -1.000000");
+        }
+
+        TEST_F(ParserTest, RejectsZeroCylinderHeight) {
+            EXPECT_EQ(parseFailure(header + "Object o cylinder none none none 1.0 0.0\n"), "3:38: 'height' must be positive, got 0.000000");
+        }
+
+        TEST_F(ParserTest, RejectsZeroImageScale) {
+            std::string image = makePath("ok.png");
+
+            unsigned char pixel[3] = {1, 2, 3};
+
+            ASSERT_NE(stbi_write_png(image.c_str(), 1, 1, 3, pixel, 3), 0);
+
+            EXPECT_EQ(parseFailure(header + "Texture t scalar image " + image + " 0.0 1.0 0.0 0.0\n"), "3:65: 'uScale' must be non-zero, got 0.000000");
+        }
+
+        TEST_F(ParserTest, RejectsTriangleFaceIndexOutOfRange) {
+            EXPECT_EQ(parseFailure(header + "Object o triangle none none none [ (0 0 0) (1 0 0) (0 1 0) ] [] [] [ (0 1 3) ]\n"), "3:78: 'faces' must be at most 2, got 3");
+        }
+
+        TEST_F(ParserTest, RejectsDegenerateTriangleFace) {
+            EXPECT_EQ(parseFailure(header + "Object o triangle none none none [ (0 0 0) (1 0 0) (0 1 0) ] [] [] [ (0 0 1) ]\n"), "3:78: 'faces' must be non-degenerate");
+        }
+
+        TEST_F(ParserTest, RejectsTriangleNormalCountMismatch) {
+            EXPECT_EQ(parseFailure(header + "Object o triangle none none none [ (0 0 0) (1 0 0) (0 1 0) ] [ (0 0 1) ] [] [ (0 1 2) ]\n"), "3:72: 'normals' must have 3 entries, got 1");
+        }
+
+        TEST_F(ParserTest, RejectsTriangleTextureCoordinateCountMismatch) {
+            EXPECT_EQ(parseFailure(header + "Object o triangle none none none [ (0 0 0) (1 0 0) (0 1 0) ] [] [ (0 0) ] [ (0 1 2) ]\n"), "3:73: 'textureCoordinates' must have 3 entries, got 1");
+        }
+
+        TEST_F(ParserTest, RejectsMissingMeshFile) {
+            EXPECT_EQ(parseFailure(header + "Object o triangle none none none missing-mesh.obj\n"), "missing-mesh.obj: failed to open file (no such file or directory)");
+        }
+
+        TEST_F(ParserTest, RejectsUnsupportedMeshExtension) {
+            std::string file = writeFile("mesh.stl", "solid");
+
+            EXPECT_EQ(parseFailure(header + "Object o triangle none none none " + file + "\n"), "mesh.stl: invalid file extension");
+        }
+
+        TEST_F(ParserTest, RejectsObjFaceReferencingMissingVertex) {
+            std::string file = writeFile("mesh.obj", "v 0 0 0\nv 1 0 0\nf 1 2 3\n");
+
+            EXPECT_EQ(parseFailure(header + "Object o triangle none none none " + file + "\n"), "mesh.obj:3:7: 'v' must be at most 2, got 3");
+        }
+
+        TEST_F(ParserTest, RejectsObjFaceWithTooFewVertices) {
+            std::string file = writeFile("mesh.obj", "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2\n");
+
+            EXPECT_EQ(parseFailure(header + "Object o triangle none none none " + file + "\n"), "mesh.obj:4:6: 'f' must have at least 3 vertices, got 2");
+        }
+
+        TEST_F(ParserTest, RejectsObjFaceReferencingMissingNormal) {
+            std::string file = writeFile("mesh.obj", "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1//1 2//1 3//1\n");
+
+            EXPECT_EQ(parseFailure(header + "Object o triangle none none none " + file + "\n"), "mesh.obj:4:6: 'vn' must be at most 0, got 1");
+        }
+
+        TEST_F(ParserTest, RejectsObjFaceReferencingMissingTextureCoordinate) {
+            std::string file = writeFile("mesh.obj", "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1/1 2/1 3/1\n");
+
+            EXPECT_EQ(parseFailure(header + "Object o triangle none none none " + file + "\n"), "mesh.obj:4:5: 'vt' must be at most 0, got 1");
+        }
+
+        TEST_F(ParserTest, RejectsPlyWithoutMagic) {
+            std::string file = writeFile("mesh.ply", "format ascii 1.0\nend_header\n");
+
+            EXPECT_EQ(parseFailure(header + "Object o triangle none none none " + file + "\n"), "mesh.ply:1:1: expected \"ply\", got \"format\"");
+        }
+
+        TEST_F(ParserTest, RejectsPlyWithUnknownFormat) {
+            std::string file = writeFile("mesh.ply", "ply\nformat ebcdic 1.0\nend_header\n");
+
+            EXPECT_EQ(parseFailure(header + "Object o triangle none none none " + file + "\n"), "mesh.ply:2:8: 'type' must be \"ascii\", \"binary_little_endian\", or \"binary_big_endian\", got \"ebcdic\"");
+        }
+
+        TEST_F(ParserTest, RejectsPlyWithUnsupportedVersion) {
+            std::string file = writeFile("mesh.ply", "ply\nformat ascii 2.0\nend_header\n");
+
+            EXPECT_EQ(parseFailure(header + "Object o triangle none none none " + file + "\n"), "mesh.ply:2:14: 'version' must be \"1.000000\", got \"2.000000\"");
+        }
+
+        TEST_F(ParserTest, RejectsPlyPropertyBeforeElement) {
+            std::string file = writeFile("mesh.ply", "ply\nformat ascii 1.0\nproperty float x\nend_header\n");
+
+            EXPECT_EQ(parseFailure(header + "Object o triangle none none none " + file + "\n"), "mesh.ply:3:1: 'property' must follow 'element'");
+        }
+
+        TEST_F(ParserTest, RejectsPlyWithUnknownPropertyType) {
+            std::string file = writeFile("mesh.ply", "ply\nformat ascii 1.0\nelement vertex 1\nproperty quad x\nend_header\n");
+
+            EXPECT_EQ(parseFailure(header + "Object o triangle none none none " + file + "\n"), "mesh.ply:4:10: 'type' must be \"char\", \"int8\", \"uchar\", \"uint8\", \"short\", \"int16\", \"ushort\", \"uint16\", \"int\", \"int32\", \"uint\", \"uint32\", \"float\", \"float32\", \"double\", \"float64\", or \"list\", got \"quad\"");
+        }
+
+        TEST_F(ParserTest, RejectsInstanceOfUndefinedObject) {
+            EXPECT_EQ(parseFailure(header + "Instance missing none none none (0 0 0) (0 0 0) (1 1 1)\n"), "3:10: 'object' is not defined");
+        }
+
+        TEST_F(ParserTest, RejectsSpectrumFileWithRepeatedWavelength) {
+            std::string file = writeFile("bad.spd", "400 1.0\n400 2.0\n");
+
+            EXPECT_EQ(parseFailure(header + "Material m emissive " + file + "\n"), "bad.spd:2:1: 'lambda' is missing or invalid");
+        }
+
+        TEST_F(ParserTest, RejectsSpectrumFileWithTrailingGarbage) {
+            std::string file = writeFile("bad.spd", "400 1.0 extra\n");
+
+            EXPECT_EQ(parseFailure(header + "Material m emissive " + file + "\n"), "bad.spd:1:9: unexpected token \"e\"");
+        }
+
+        TEST_F(ParserTest, RejectsMissingSpectrumFile) {
+            EXPECT_EQ(parseFailure(header + "Material m emissive missing-spectrum.spd\n"), "missing-spectrum.spd: failed to open file (no such file or directory)");
+        }
+
+        TEST_F(ParserTest, RejectsEmptyInlineSpectrum) {
+            EXPECT_EQ(parseFailure(header + "Material m emissive ( )\n"), "3:21: 'samples' is missing or invalid");
+        }
+
+        TEST_F(ParserTest, RejectsSpectrumLiteralWithNonNumericEntry) {
+            EXPECT_EQ(parseFailure(header + "Material m emissive ( 0 1.0 abc )\n"), "3:21: 'emission' is missing or invalid");
+        }
+
+        TEST_F(ParserTest, RejectsUnterminatedSpectrumLiteral) {
+            EXPECT_EQ(parseFailure(header + "Material m emissive ( 0 1.0"), "3:21: 'emission' is missing or invalid");
+        }
+
+        TEST_F(ParserTest, RejectsComplexNumberWithoutImaginaryUnit) {
+            EXPECT_EQ(parseFailure(header + "Material m fresnel 1.0 1.5+2 0.0 0.0\n"), "3:24: 'n1' is missing or invalid");
+        }
+
+        TEST_F(ParserTest, RejectsUnterminatedArray) {
+            EXPECT_EQ(parseFailure(header + "Material m diffuse 0.3 [400"), "3:28: 'lambdasExcitation' is missing or invalid");
+        }
+
+        TEST_F(ParserTest, RejectsMeshArrayWithNonNumericElement) {
+            EXPECT_EQ(parseFailure(header + "Object o triangle none none none [ (0 0 0) (1 0 oops) (0 1 0) ] [] [] [ (0 1 2) ]\n"), "3:44: 'vertices' is missing or invalid");
+        }
+
+        TEST_F(ParserTest, RejectsFluorophoreArrayWithNonNumericElement) {
+            EXPECT_EQ(parseFailure(header + "Material m diffuse 0.3 [400 x] [100 100] [40 40] [40 40] [0 0] [0.5 0.5]\n"), "3:29: 'lambdasExcitation' is missing or invalid");
+        }
+
+        TEST_F(ParserTest, RejectsMissingImageFile) {
+            EXPECT_EQ(parseFailure(header + "Texture t scalar image missing-image.png 1.0 1.0 0.0 0.0\n"), "missing-image.png: failed to open file (can't fopen)");
+        }
+
+        TEST_F(ParserTest, RejectsImageFileOfUnknownType) {
+            std::string file = writeFile("corrupt.png", "not an image");
+
+            EXPECT_EQ(parseFailure(header + "Texture t scalar image " + file + " 1.0 1.0 0.0 0.0\n"), "corrupt.png: failed to read image (unknown image type)");
+        }
+
+        TEST_F(ParserTest, RejectsExrImageOfUnknownType) {
+            std::string image = writeFile("corrupt.exr", "this is not an exr file");
+
+            EXPECT_EQ(parseFailure(header + "Texture t scalar image " + image + " 1.0 1.0 0.0 0.0\n"), "corrupt.exr: failed to read image (unknown image type)");
+        }
+
+        TEST_F(ParserTest, RejectsTruncatedExrImage) {
+            std::string image = makePath("truncated.exr");
+
+            float pixels[3 * 16 * 16] = {};
+
+            const char * error = nullptr;
+
+            ASSERT_EQ(SaveEXR(pixels, 16, 16, 3, 0, image.c_str(), &error), TINYEXR_SUCCESS);
+
+            std::filesystem::resize_file(image, std::filesystem::file_size(image) / 2);
+
+            std::string message = parseFailure(header + "Texture t scalar image " + image + " 1.0 1.0 0.0 0.0\n");
+
+            EXPECT_EQ(message.rfind("truncated.exr: failed to read image", 0), 0u);
+        }
+
+        TEST_F(ParserTest, AcceptsProceduralTextureDefinitions) {
+            const char * textures[5] = {"Texture t scalar checker 1.0 3.0 4.0 4.0 0.0 0.0\n", "Texture t scalar perlin 4.0 0.5 3\n", "Texture t scalar worley 4.0 0.5 3\n", "Texture t spectrum checker 1.0 3.0 4.0 4.0 0.0 0.0\n", "Texture c scalar constant 1.0\nTexture t scalar mix c c c\n"};
+
+            for (const char * texture : textures) EXPECT_NE(parse(viewHeader + texture + "Material lamp emissive t\nObject shell sphere lamp none none 10.0\nInstance shell none none none (0 0 0) (0 0 0) (1 1 1)\n"), nullptr);
+        }
+
+        TEST_F(ParserTest, InstanceTransformPlacesAndScalesTheObject) {
+            Integrator * integrator = parse(viewHeader + "Material lamp emissive 2.0\nObject shell sphere lamp none none 1.0\nInstance shell none none none (0 0 -10) (0 0 0) (20 20 20)\n");
+
+            render(*integrator);
+
+            expectUniformLuminance(*integrator->getFilm(), 2);
+        }
+
+        TEST_F(ParserTest, ObjectsSharingANameFormOneGroup) {
+            Integrator * integrator = parse(viewHeader + "Material lamp emissive 2.0\nObject wall sphere lamp none none 10.0\nObject wall disk lamp none none 1.0\nInstance wall none none none (0 0 0) (0 0 0) (1 1 1)\n");
+
+            render(*integrator);
+
+            expectUniformLuminance(*integrator->getFilm(), 2);
         }
     }
 }

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <map>
 #include <numeric>
+#include <type_traits>
 #include <vector>
 
 #include "core/constants.h"
@@ -10,20 +11,20 @@
 #include "geometry/intersection.h"
 #include "math/ray.h"
 #include "math/vector.h"
+#include "pointer/object.h"
 
 namespace lambda {
     class Instance;
-    class Object;
 
     template <typename T>
-    requires (std::is_same_v<T, Object> || std::is_same_v<T, Instance>)
+    requires (std::is_same_v<T, ObjectPointer> || std::is_same_v<T, Instance *>)
     class BVHNode {
         public:
             BVHNode() : min(Vector<Float, 3>(constants::MAX, constants::MAX, constants::MAX)), max(Vector<Float, 3>(-constants::MAX, -constants::MAX, -constants::MAX)), elements(nullptr), count(0), power(0) {}
 
             BVHNode(const Vector<Float, 3> & _min, const Vector<Float, 3> & _max, int _count, Float _power) : min(_min), max(_max), elements(nullptr), count(_count), power(_power) {}
 
-            BVHNode(const Vector<Float, 3> & _min, const Vector<Float, 3> & _max, T ** _elements, int _count, Float _power) : min(_min), max(_max), elements(_elements), count(_count), power(_power) {}
+            BVHNode(const Vector<Float, 3> & _min, const Vector<Float, 3> & _max, T * _elements, int _count, Float _power) : min(_min), max(_max), elements(_elements), count(_count), power(_power) {}
 
             const Vector<Float, 3> & getMin() const { return min; }
 
@@ -35,7 +36,7 @@ namespace lambda {
 
             LAMBDA_DEVICE int getCount() const { return count; }
 
-            LAMBDA_DEVICE const T * getElement(int i) const { return isLeaf() ? elements[i] : nullptr; }
+            LAMBDA_DEVICE std::conditional_t<std::is_pointer_v<T>, const std::remove_pointer_t<T> *, T> getElement(int i) const { return isLeaf() ? elements[i] : nullptr; }
 
             LAMBDA_DEVICE bool intersect(const Intersection & intersection, const Ray & r) const {
                 Float t1 = 0, t2 = constants::MAX;
@@ -65,7 +66,7 @@ namespace lambda {
 
         private:
             Vector<Float, 3> min, max;
-            T ** elements;
+            T * elements;
             int count;
             Float power;
     };

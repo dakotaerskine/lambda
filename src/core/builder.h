@@ -18,21 +18,21 @@ namespace lambda {
             Builder() = delete;
 
             template <typename T, bool light>
-            requires (std::is_same_v<T, Object> || std::is_same_v<T, Instance>)
-            static std::vector<BVHNode<T>> buildBVH(T ** elements, int n, bool materialBlind = false) {
+            requires (std::is_same_v<T, ObjectPointer> || std::is_same_v<T, Instance *>)
+            static std::vector<BVHNode<T>> buildBVH(T * elements, int n, bool materialBlind = false) {
                 if (n <= 0) return std::vector<BVHNode<T>>();
 
                 return buildBVH<T, light>(elements, n, 1, materialBlind);
             }
 
             static Float computeSceneRadius(const std::vector<Instance *> & instances) {
-                Vector<Float, 3> sceneCenter = instances.empty() ? Vector<Float, 3>() : instances[0]->center(0);
-                Float sceneRadius = instances.empty() ? 1 : instances[0]->radius(0);
+                Vector<Float, 3> sceneCenter = instances.empty() ? Vector<Float, 3>() : instances[0]->getCenter(0);
+                Float sceneRadius = instances.empty() ? 1 : instances[0]->getRadius(0);
 
                 for (int i = 0; i < std::ssize(instances); i++) {
                     for (int j = 0; j < instances[i]->getCount(); j++) {
-                        Vector<Float, 3> objectCenter = instances[i]->center(j);
-                        Float objectRadius = instances[i]->radius(j);
+                        Vector<Float, 3> objectCenter = instances[i]->getCenter(j);
+                        Float objectRadius = instances[i]->getRadius(j);
 
                         Vector<Float, 3> sceneToObject = objectCenter - sceneCenter;
                         Float distance = sceneToObject.length();
@@ -53,11 +53,11 @@ namespace lambda {
                 return sceneRadius;
             }
 
-            static void buildCDF(const Background & background, std::vector<Float> & conditionalCDF, std::vector<Float> & marginalCDF) {
-                const SpectrumTexture * backgroundEmission = background.getEmission();
+            static void buildCDF(BackgroundPointer background, std::vector<Float> & conditionalCDF, std::vector<Float> & marginalCDF) {
+                SpectrumTexturePointer backgroundEmission = background.getEmission();
 
-                int width = backgroundEmission->getWidth();
-                int height = backgroundEmission->getHeight();
+                int width = std::max(backgroundEmission.getWidth(), 1);
+                int height = std::max(backgroundEmission.getHeight(), 1);
 
                 conditionalCDF.resize(width * height);
                 marginalCDF.resize(height);
@@ -68,7 +68,7 @@ namespace lambda {
                     Float rowWeight = 0;
 
                     for (int x = 0; x < width; x++) {
-                        rowWeight += (width == 1 && height == 1) ? backgroundEmission->getAverage() : backgroundEmission->getAverage(x, y);
+                        rowWeight += (width == 1 && height == 1) ? backgroundEmission.getAverage() : backgroundEmission.getAverage(x, y);
 
                         conditionalCDF[y * width + x] = rowWeight;
                     }
@@ -78,7 +78,7 @@ namespace lambda {
                     else
                         for (int x = 0; x < width; x++) conditionalCDF[y * width + x] = (Float(x) + Float(1)) / Float(width);
 
-                    rowWeight *= background.jacobian((Float(y) + Float(0.5)) / Float(height));
+                    rowWeight *= background.getJacobian((Float(y) + Float(0.5)) / Float(height));
 
                     totalWeight += rowWeight;
                     marginalCDF[y] = totalWeight;
@@ -92,9 +92,31 @@ namespace lambda {
 
         private:
             template <typename T, bool light>
-            requires (std::is_same_v<T, Object> || std::is_same_v<T, Instance>)
-            static std::vector<BVHNode<T>> buildBVH(T ** elements, int n, int depth, bool materialBlind) {
+            requires (std::is_same_v<T, ObjectPointer> || std::is_same_v<T, Instance *>)
+            static std::vector<BVHNode<T>> buildBVH(T * elements, int n, int depth, bool materialBlind) {
                 std::vector<BVHNode<T>> nodes;
+
+                auto element = [elements](int i) -> const auto & {
+                    if constexpr (std::is_same_v<T, Instance *>) return *elements[i];
+                    else return elements[i];
+                };
+
+                auto power = [&](int i) {
+                    if constexpr (std::is_same_v<T, Instance *>) return element(i).getPower();
+                    else {
+                        Float averageEmission = 1;
+
+                        if (!materialBlind) {
+                            MaterialPointer material = element(i).getMaterial();
+
+                            const EmissiveMaterial * emissiveMaterial = cast<EmissiveMaterial>(material);
+
+                            averageEmission = emissiveMaterial ? emissiveMaterial->getAverage() : 0;
+                        }
+
+                        return element(i).getArea() * averageEmission;
+                    }
+                };
 
                 Vector<Float, 3> minBounds(constants::MAX, constants::MAX, constants::MAX);
                 Vector<Float, 3> maxBounds(-constants::MAX, -constants::MAX, -constants::MAX);
@@ -104,12 +126,12 @@ namespace lambda {
                 Float totalPower = 0;
 
                 for (int i = 0; i < n; i++) {
-                    minBounds = min(minBounds, elements[i]->getMin());
-                    maxBounds = max(maxBounds, elements[i]->getMax());
-                    minCenter = min(minCenter, elements[i]->center());
-                    maxCenter = max(maxCenter, elements[i]->center());
+                    minBounds = min(minBounds, element(i).getMin());
+                    maxBounds = max(maxBounds, element(i).getMax());
+                    minCenter = min(minCenter, element(i).getCenter());
+                    maxCenter = max(maxCenter, element(i).getCenter());
 
-                    if constexpr (light) totalPower += elementPower(elements[i], materialBlind);
+                    if constexpr (light) totalPower += power(i);
                 }
 
                 Float bestCost = constants::MAX;
@@ -129,13 +151,14 @@ namespace lambda {
                         }
 
                         for (int j = 0; j < n; j++) {
-                            Vector<Float, 3> center = elements[j]->center();
+                            Vector<Float, 3> center = element(j).getCenter();
+
                             int bin = utils::clamp(int(constants::BVH_BIN_COUNT * (center[i] - minCenter[i]) / (maxCenter[i] - minCenter[i])), 0, constants::BVH_BIN_COUNT - 1);
 
-                            binMin[bin] = min(binMin[bin], elements[j]->getMin());
-                            binMax[bin] = max(binMax[bin], elements[j]->getMax());
+                            binMin[bin] = min(binMin[bin], element(j).getMin());
+                            binMax[bin] = max(binMax[bin], element(j).getMax());
 
-                            if constexpr (light) binCount[bin] += elementPower(elements[j], materialBlind);
+                            if constexpr (light) binCount[bin] += power(j);
                             else binCount[bin]++;
                         }
 
@@ -207,12 +230,12 @@ namespace lambda {
                 int mid = 0;
 
                 for (int i = 0; i < n; i++) {
-                    T * element = elements[i];
-
-                    if (element->center()[bestAxis] < splitPlane) {
+                    if (element(i).getCenter()[bestAxis] < splitPlane) {
                         if (i != mid) {
+                            T temp = elements[i];
+
                             elements[i] = elements[mid];
-                            elements[mid] = element;
+                            elements[mid] = temp;
                         }
 
                         mid++;
@@ -230,18 +253,6 @@ namespace lambda {
                 nodes.insert(nodes.end(), rightNodes.begin(), rightNodes.end());
 
                 return nodes;
-            }
-
-            template <typename T>
-            static Float elementPower(const T * element, bool materialBlind) {
-                if constexpr (std::is_same_v<T, Instance>) return element->getPower();
-                else {
-                    Float averageEmission = 1;
-
-                    if (!materialBlind) averageEmission = element->getMaterial()->averageEmission();
-
-                    return element->getArea() * averageEmission;
-                }
             }
     };
 }

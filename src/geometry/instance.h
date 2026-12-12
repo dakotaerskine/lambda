@@ -9,16 +9,15 @@
 #include "math/ray.h"
 #include "math/transform.h"
 #include "math/vector.h"
+#include "pointer/medium.h"
 #include "shading/material.h"
 
 namespace lambda {
-    class Medium;
-
     class Instance {
         public:
-            Instance() : objects(nullptr), count(0), node(nullptr), lightNode(nullptr), material(nullptr), medium0(nullptr), medium1(nullptr) {}
+            Instance() : objects(nullptr), count(0), node(nullptr), lightNode(nullptr) {}
 
-            Instance(Object * o, int c, BVHNode<Object> * n, BVHNode<Object> * ln, Material * m, Medium * m0, Medium * m1, const Vector<Float, 3> & translation, const Vector<Float, 3> & rotation, const Vector<Float, 3> & scale) : objects(o), count(c), node(n), lightNode(ln), material(m), medium0(m0), medium1(m1), transform(translation, rotation, scale) {}
+            Instance(ObjectPointer * _objects, int _count, BVHNode<ObjectPointer> * _node, BVHNode<ObjectPointer> * _lightNode, MaterialPointer _material, MediumPointer _medium0, MediumPointer _medium1, const Vector<Float, 3> & translation, const Vector<Float, 3> & rotation, const Vector<Float, 3> & scale) : objects(_objects), count(_count), node(_node), lightNode(_lightNode), material(_material), medium0(_medium0), medium1(_medium1), transform(translation, rotation, scale) {}
 
             int getCount() const { return count; }
 
@@ -58,33 +57,39 @@ namespace lambda {
                 return bounds;
             }
 
-            Vector<Float, 3> center() const { return transform.pointToWorld(Float(0.5) * (node->getMin() + node->getMax())); }
+            Vector<Float, 3> getCenter() const { return transform.pointToWorld(Float(0.5) * (node->getMin() + node->getMax())); }
 
-            Vector<Float, 3> center(int i) const { return transform.pointToWorld(objects[i].center()); }
+            Vector<Float, 3> getCenter(int i) const { return transform.pointToWorld(objects[i].getCenter()); }
 
-            Float radius(int i) const { return objects[i].radius() * std::fmax(transform.scale(0), std::fmax(transform.scale(1), transform.scale(2))); }
+            Float getRadius(int i) const { return objects[i].getRadius() * std::fmax(transform.scale(0), std::fmax(transform.scale(1), transform.scale(2))); }
 
-            LAMBDA_HOST_DEVICE const Material * getMaterial(int i) const { return material ? material : objects[i].getMaterial(); }
+            LAMBDA_HOST_DEVICE MaterialPointer getMaterial(int i) const { return material ? material : objects[i].getMaterial(); }
 
-            LAMBDA_HOST_DEVICE Float getPower() const { return lightNode->getPower() * transform.scaleSquared(0) * (material ? material->averageEmission() : 1); }
+            LAMBDA_HOST_DEVICE Float getPower() const {
+                const EmissiveMaterial * emissiveMaterial = cast<EmissiveMaterial>(material);
 
-            LAMBDA_DEVICE const Medium * getMedium0(int i) const { return medium0 ? medium0 : objects[i].getMedium0(); }
+                if (material && !emissiveMaterial) return 0;
 
-            LAMBDA_DEVICE const Medium * getMedium1(int i) const { return medium1 ? medium1 : objects[i].getMedium1(); }
-
-            LAMBDA_DEVICE Float getPower(int i) const {
-                const Material * currentMaterial = getMaterial(i);
-
-                if (!currentMaterial) return 0;
-
-                return objects[i].getArea() * transform.scaleSquared(0) * currentMaterial->averageEmission();
+                return lightNode->getPower() * transform.scaleSquared(0) * (material ? emissiveMaterial->getAverage() : 1);
             }
 
-            LAMBDA_DEVICE Float probabilityDensity(int i, const Vector<Float, 3> & point, const Vector<Float, 3> & direction) const { return objects[i].probabilityDensity(transform.pointToLocal(point), normalize(transform.vectorToLocal(direction))); }
+            LAMBDA_DEVICE MediumPointer getMedium0(int i) const { return medium0 ? medium0 : objects[i].getMedium0(); }
+
+            LAMBDA_DEVICE MediumPointer getMedium1(int i) const { return medium1 ? medium1 : objects[i].getMedium1(); }
+
+            LAMBDA_DEVICE Float getPower(int i) const {
+                const EmissiveMaterial * emissiveMaterial = cast<EmissiveMaterial>(getMaterial(i));
+
+                if (!emissiveMaterial) return 0;
+
+                return objects[i].getArea() * transform.scaleSquared(0) * emissiveMaterial->getAverage();
+            }
+
+            LAMBDA_DEVICE Float getProbabilityDensity(int i, const Vector<Float, 3> & point, const Vector<Float, 3> & direction) const { return objects[i].getProbabilityDensity(transform.pointToLocal(point), normalize(transform.vectorToLocal(direction))); }
 
             LAMBDA_DEVICE bool intersect(int i, Intersection & intersection, const Ray & r) const {
                 if (objects[i].intersect(intersection, transform.rayToLocal(r))) {
-                    toWorld(intersection, r, i);
+                    toWorld(intersection, r);
 
                     return true;
                 }
@@ -97,15 +102,15 @@ namespace lambda {
             LAMBDA_DEVICE bool hit(Intersection & intersection, const Ray & r, const Instance * occludedInstance, int occludedObjectIndex) const { return hit<true>(intersection, r, occludedInstance, occludedObjectIndex); }
 
             LAMBDA_DEVICE Vector<Float, 3> sampleLight(const Vector<Float, 3> & point, Float & probabilityDensity, int & objectIndex, Random & state) const {
-                const BVHNode<Object> * current = lightNode;
+                const BVHNode<ObjectPointer> * current = lightNode;
 
                 Float totalPower = current->getPower();
 
                 Float targetPower = totalPower * utils::randomFloat(state);
 
                 while (!current->isLeaf()) {
-                    const BVHNode<Object> * left = current + 1;
-                    const BVHNode<Object> * right = current + current->getCount();
+                    const BVHNode<ObjectPointer> * left = current + 1;
+                    const BVHNode<ObjectPointer> * right = current + current->getCount();
 
                     Float leftPower = left->getPower();
 
@@ -118,9 +123,9 @@ namespace lambda {
                 }
 
                 for (int i = 0; i < current->getCount(); i++) {
-                    objectIndex = int(current->getElement(i) - objects);
+                    objectIndex = current->getElement(i).getIndex();
 
-                    Float objectPower = objects[objectIndex].getArea() * (material ? 1 : objects[objectIndex].getMaterial()->averageEmission());
+                    Float objectPower = objects[objectIndex].getArea() * (material ? 1 : cast<EmissiveMaterial>(objects[objectIndex].getMaterial())->getAverage());
 
                     if (targetPower < objectPower || i == current->getCount() - 1) break;
 
@@ -131,16 +136,15 @@ namespace lambda {
             }
 
         private:
-            Object * objects;
+            ObjectPointer * objects;
             int count;
-            BVHNode<Object> * node, * lightNode;
-            Material * material;
-            Medium * medium0, * medium1;
+            BVHNode<ObjectPointer> * node, * lightNode;
+            MaterialPointer material;
+            MediumPointer medium0, medium1;
             Transform transform;
 
-            LAMBDA_DEVICE void toWorld(Intersection & intersection, const Ray & r, int i) const {
+            LAMBDA_DEVICE void toWorld(Intersection & intersection, const Ray & r) const {
                 intersection.instance = this;
-                intersection.i = i;
                 intersection.transformedPoint = transform.pointToWorld(intersection.point);
                 intersection.transformedNormal = transform.normalToWorld(intersection.normal);
                 intersection.transformedTangent = normalize(transform.vectorToWorld(intersection.tangent));
@@ -154,7 +158,7 @@ namespace lambda {
 
             template <bool occluded>
             LAMBDA_DEVICE bool hit(Intersection & intersection, const Ray & r, const Instance * occludedInstance, int occludedObjectIndex) const {
-                const BVHNode<Object> * stack[constants::BVH_MAX_DEPTH + 1];
+                const BVHNode<ObjectPointer> * stack[constants::BVH_MAX_DEPTH + 1];
                 int stackSize = 0;
 
                 stack[stackSize++] = node;
@@ -164,20 +168,20 @@ namespace lambda {
                 bool hitObject = false;
 
                 while (stackSize > 0) {
-                    const BVHNode<Object> * current = stack[--stackSize];
+                    const BVHNode<ObjectPointer> * current = stack[--stackSize];
 
                     if (!current->intersect(intersection, transformedRay)) continue;
 
                     if (current->isLeaf())
-                        for (int j = 0; j < current->getCount(); j++) {
-                            const Object * object = current->getElement(j);
+                        for (int i = 0; i < current->getCount(); i++) {
+                            ObjectPointer object = current->getElement(i);
 
                             if constexpr (occluded) {
-                                if ((this == occludedInstance && int(object - objects) == occludedObjectIndex) || (!material && !object->getMaterial())) continue;
+                                if ((this == occludedInstance && object.getIndex() == occludedObjectIndex) || (!material && !object.getMaterial())) continue;
 
-                                if (object->intersect(intersection, transformedRay)) return true;
+                                if (object.intersect(intersection, transformedRay)) return true;
                             }
-                            else if (object->intersect(intersection, transformedRay)) hitObject = true;
+                            else if (object.intersect(intersection, transformedRay)) hitObject = true;
                         }
                     else {
                         stack[stackSize++] = current + 1;
@@ -185,7 +189,7 @@ namespace lambda {
                     }
                 }
 
-                if (hitObject) toWorld(intersection, r, int(intersection.object - objects));
+                if (hitObject) toWorld(intersection, r);
 
                 return hitObject;
             }

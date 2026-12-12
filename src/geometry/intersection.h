@@ -2,20 +2,17 @@
 
 #include "core/constants.h"
 #include "core/platform.h"
-#include "math/ray.h"
 #include "math/vector.h"
 
 namespace lambda {
-    class Object;
     class Instance;
 
     class Intersection {
         public:
-            LAMBDA_DEVICE Intersection() : object(nullptr), instance(nullptr), i(-1), t(constants::MAX), pointError(0), frontFacing(true), useTransformed(false), isSurface(true) {}
+            LAMBDA_DEVICE Intersection() : instance(nullptr), index(-1), t(constants::MAX), pointError(0), frontFacing(true), useTransformed(false), isSurface(true) {}
 
-            const Object * object;
             const Instance * instance;
-            int i;
+            int index;
             Float t;
             Vector<Float, 3> point, normal, tangent, transformedPoint, transformedNormal, transformedTangent, geometricNormal;
             Vector<Float, 2> textureCoordinate;

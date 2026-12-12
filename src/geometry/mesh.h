@@ -4,87 +4,30 @@
 #include "math/vector.h"
 
 namespace lambda {
+    template <int N>
+    requires (N >= 3)
     class Mesh {
         public:
-            Mesh() : type(Type::TRI) {}
+            Mesh() : numFaces(0), vertices(nullptr), normals(nullptr), textureCoordinates(nullptr), faces(nullptr) {}
 
-            static Mesh makeTri(Vector<Float, 3> * vertices, Vector<Float, 3> * normals, Vector<Float, 2> * textureCoordinates, Vector<int, 3> * faces) {
-                Mesh mesh;
+            Mesh(int _numFaces, Vector<Float, 3> * _vertices, Vector<Float, 3> * _normals, Vector<Float, 2> * _textureCoordinates, Vector<int, N> * _faces) : numFaces(_numFaces), vertices(_vertices), normals(_normals), textureCoordinates(_textureCoordinates), faces(_faces) {}
 
-                mesh.type = Type::TRI;
-                mesh.tri.vertices = vertices;
-                mesh.tri.normals = normals;
-                mesh.tri.textureCoordinates = textureCoordinates;
-                mesh.tri.faces = faces;
+            int getNumFaces() const { return numFaces; }
 
-                return mesh;
-            }
+            LAMBDA_HOST_DEVICE Vector<Float, 3> getVertex(int i, int j) const { return vertices ? j >= 0 && j < N ? vertices[faces[i][j]] : Vector<Float, 3>() : Vector<Float, 3>(); }
 
-            static Mesh makeQuad(Vector<Float, 3> * vertices, Vector<Float, 3> * normals, Vector<Float, 2> * textureCoordinates, Vector<int, 4> * faces) {
-                Mesh mesh;
+            LAMBDA_DEVICE bool hasNormals() const { return normals != nullptr; }
 
-                mesh.type = Type::QUAD;
-                mesh.quad.vertices = vertices;
-                mesh.quad.normals = normals;
-                mesh.quad.textureCoordinates = textureCoordinates;
-                mesh.quad.faces = faces;
+            LAMBDA_DEVICE bool hasTextureCoordinates() const { return textureCoordinates != nullptr; }
 
-                return mesh;
-            }
+            LAMBDA_DEVICE Vector<Float, 3> getNormal(int i, int j) const { return normals ? j >= 0 && j < N ? normals[faces[i][j]] : Vector<Float, 3>() : Vector<Float, 3>(); }
 
-            LAMBDA_HOST_DEVICE Vector<Float, 3> getVertex(int i, int j) const {
-                switch (type) {
-                    case Type::TRI: return tri.vertices ? j >= 0 && j < 3 ? tri.vertices[tri.faces[i][j]] : Vector<Float, 3>() : Vector<Float, 3>();
-                    case Type::QUAD: return quad.vertices ? j >= 0 && j < 4 ? quad.vertices[quad.faces[i][j]] : Vector<Float, 3>() : Vector<Float, 3>();
-                }
-
-                return Vector<Float, 3>();
-            }
-
-            LAMBDA_DEVICE bool hasNormals() const {
-                switch (type) {
-                    case Type::TRI: return tri.normals != nullptr;
-                    case Type::QUAD: return quad.normals != nullptr;
-                }
-
-                return false;
-            }
-
-            LAMBDA_DEVICE bool hasTextureCoordinates() const {
-                switch (type) {
-                    case Type::TRI: return tri.textureCoordinates != nullptr;
-                    case Type::QUAD: return quad.textureCoordinates != nullptr;
-                }
-
-                return false;
-            }
-
-            LAMBDA_DEVICE Vector<Float, 3> getNormal(int i, int j) const {
-                switch (type) {
-                    case Type::TRI: return tri.normals ? j >= 0 && j < 3 ? tri.normals[tri.faces[i][j]] : Vector<Float, 3>() : Vector<Float, 3>();
-                    case Type::QUAD: return quad.normals ? j >= 0 && j < 4 ? quad.normals[quad.faces[i][j]] : Vector<Float, 3>() : Vector<Float, 3>();
-                }
-
-                return Vector<Float, 3>();
-            }
-
-            LAMBDA_DEVICE Vector<Float, 2> getTextureCoordinate(int i, int j) const {
-                switch (type) {
-                    case Type::TRI: return tri.textureCoordinates ? j >= 0 && j < 3 ? tri.textureCoordinates[tri.faces[i][j]] : Vector<Float, 2>() : Vector<Float, 2>();
-                    case Type::QUAD: return quad.textureCoordinates ? j >= 0 && j < 4 ? quad.textureCoordinates[quad.faces[i][j]] : Vector<Float, 2>() : Vector<Float, 2>();
-                }
-
-                return Vector<Float, 2>();
-            }
+            LAMBDA_DEVICE Vector<Float, 2> getTextureCoordinate(int i, int j) const { return textureCoordinates ? j >= 0 && j < N ? textureCoordinates[faces[i][j]] : Vector<Float, 2>() : Vector<Float, 2>(); }
 
         private:
-            enum class Type { TRI, QUAD };
-
-            Type type;
-
-            union {
-                struct { Vector<Float, 3> * vertices, * normals; Vector<Float, 2> * textureCoordinates; Vector<int, 3> * faces; } tri;
-                struct { Vector<Float, 3> * vertices, * normals; Vector<Float, 2> * textureCoordinates; Vector<int, 4> * faces; } quad;
-            };
+            int numFaces;
+            Vector<Float, 3> * vertices, * normals;
+            Vector<Float, 2> * textureCoordinates;
+            Vector<int, N> * faces;
     };
 }

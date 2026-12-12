@@ -122,29 +122,6 @@ namespace lambda {
             return root < 0 ? v - 2 * vn * n : ratio * v - (ratio * vn + std::sqrt(root)) * n;
         }
 
-        LAMBDA_DEVICE inline Float fade(Float t) { return t * t * t * (t * (6 * t - 15) + 10); }
-
-        LAMBDA_DEVICE inline int permutation(int i) { return constants::PERMUTATION[i & 255]; }
-
-        LAMBDA_DEVICE inline Float gradient(int hash, Float x, Float y, Float z)
-        {
-            switch(hash % 12) {
-                case 0: return  x + y;
-                case 1: return -x + y;
-                case 2: return  x - y;
-                case 3: return -x - y;
-                case 4: return  x + z;
-                case 5: return -x + z;
-                case 6: return  x - z;
-                case 7: return -x - z;
-                case 8: return  y + z;
-                case 9: return -y + z;
-                case 10: return  y - z;
-                case 11: return -y - z;
-                default: return 0;
-            }
-        }
-
         LAMBDA_DEVICE inline Float perlin(const Vector<Float, 3> & point) {
             int i = (int)std::floor(point[0]) & 255;
             int j = (int)std::floor(point[1]) & 255;
@@ -154,9 +131,13 @@ namespace lambda {
             Float ty = point[1] - std::floor(point[1]);
             Float tz = point[2] - std::floor(point[2]);
 
+            auto fade = [](Float t) { return t * t * t * (t * (6 * t - 15) + 10); };
+
             Float u = fade(tx);
             Float v = fade(ty);
             Float w = fade(tz);
+
+            auto permutation = [](int index) { return constants::PERMUTATION[index & 255]; };
 
             int aaa = permutation(permutation(permutation(i) + j) + k);
             int aba = permutation(permutation(permutation(i) + j + 1) + k);
@@ -166,6 +147,24 @@ namespace lambda {
             int bba = permutation(permutation(permutation(i + 1) + j + 1) + k);
             int bab = permutation(permutation(permutation(i + 1) + j) + k + 1);
             int bbb = permutation(permutation(permutation(i + 1) + j + 1) + k + 1);
+
+            auto gradient = [](int hash, Float x, Float y, Float z) {
+                switch(hash % 12) {
+                    case 0: return  x + y;
+                    case 1: return -x + y;
+                    case 2: return  x - y;
+                    case 3: return -x - y;
+                    case 4: return  x + z;
+                    case 5: return -x + z;
+                    case 6: return  x - z;
+                    case 7: return -x - z;
+                    case 8: return  y + z;
+                    case 9: return -y + z;
+                    case 10: return  y - z;
+                    case 11: return -y - z;
+                    default: return Float(0);
+                }
+            };
 
             Float x1 = interpolate(gradient(aaa, tx, ty, tz), gradient(baa, tx - 1, ty, tz), u);
             Float x2 = interpolate(gradient(aba, tx, ty - 1, tz), gradient(bba, tx - 1, ty - 1, tz), u);
@@ -179,8 +178,6 @@ namespace lambda {
 
             return (interpolate(y1, y2, w) + 1) / 2;
         }
-
-        LAMBDA_DEVICE inline Float hash(int x, int y, int z, int salt) { return Float(permutation(permutation(permutation((x & 255) + salt) + (y & 255)) + (z & 255))) / Float(255); }
 
         LAMBDA_DEVICE inline Float worley(const Vector<Float, 3> & point) {
             int xi = int(std::floor(point[0]));
@@ -196,7 +193,13 @@ namespace lambda {
                         int cy = yi + yo;
                         int cz = zi + zo;
 
-                        Vector<Float, 3> feature(Float(cx) + hash(cx, cy, cz, 0), Float(cy) + hash(cx, cy, cz, 97), Float(cz) + hash(cx, cy, cz, 193));
+                        auto hash = [&](int salt) {
+                            auto permutation = [](int index) { return constants::PERMUTATION[index & 255]; };
+
+                            return Float(permutation(permutation(permutation((cx & 255) + salt) + (cy & 255)) + (cz & 255))) / Float(255);
+                        };
+
+                        Vector<Float, 3> feature(Float(cx) + hash(0), Float(cy) + hash(97), Float(cz) + hash(193));
 
                         minDistanceSquared = std::fmin(minDistanceSquared, (point - feature).lengthSquared());
                     }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <limits>
 
 #include "core/platform.h"
@@ -16,6 +17,11 @@ namespace lambda {
         inline constexpr Float EPSILON_RELATIVE_SQUARED = EPSILON_RELATIVE * EPSILON_RELATIVE;
 
         inline constexpr Float NEXT_AFTER = 1 - EPSILON_MACHINE * Float(0.5);
+
+        inline constexpr int TAG_SHIFT = 57;
+        inline constexpr int TAG_BITS = 64 - TAG_SHIFT;
+        inline constexpr uintptr_t TAG_MASK = ((1ULL << TAG_BITS) - 1) << TAG_SHIFT;
+        inline constexpr uintptr_t POINTER_MASK = ~TAG_MASK;
 
         inline constexpr Float PI = Float(3.14159265358979323846);
 
@@ -41,7 +47,6 @@ namespace lambda {
         inline constexpr Float DISPERSIVE_DELTA = Float(1e-4);
         inline constexpr Float ISOTROPIC_G = Float(1e-3);
         inline constexpr Float BLACK_LEVEL = Float(1e-6);
-        inline constexpr Float TEST_TOLERANCE = Float(1e-5);
 
         inline constexpr int LM_ITERATIONS = 16;
         inline constexpr int LM_MAX_ATTEMPTS = 12;

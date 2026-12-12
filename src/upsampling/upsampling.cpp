@@ -6,6 +6,7 @@
 #include "core/constants.h"
 #include "core/error.h"
 #include "core/platform.h"
+#include "math/vector.h"
 #include "upsampling/loader.h"
 #include "upsampling/solver.h"
 
@@ -32,12 +33,12 @@ int main(int argc, char * argv[]) {
         std::string file = LAMBDA_DATA_DIRECTORY "/" + spaceName + ".coeff";
 
         float * upsamplingScale = allocator.allocate<float>(constants::UPSAMPLING_RESOLUTION);
-        float (* upsamplingLUT)[constants::UPSAMPLING_RESOLUTION][constants::UPSAMPLING_RESOLUTION][constants::UPSAMPLING_RESOLUTION][3] = allocator.allocate<float[constants::UPSAMPLING_RESOLUTION][constants::UPSAMPLING_RESOLUTION][constants::UPSAMPLING_RESOLUTION][3]>(3);
+        Vector<float, 3> (* upsamplingTable)[constants::UPSAMPLING_RESOLUTION][constants::UPSAMPLING_RESOLUTION][constants::UPSAMPLING_RESOLUTION] = allocator.allocate<Vector<float, 3>[constants::UPSAMPLING_RESOLUTION][constants::UPSAMPLING_RESOLUTION][constants::UPSAMPLING_RESOLUTION]>(3);
 
-        if (!Loader::loadUpsampling(file, upsamplingScale, upsamplingLUT)) {
-            Solver::solveGrid(space, upsamplingScale, upsamplingLUT);
+        if (!Loader::loadUpsampling(file, upsamplingScale, upsamplingTable)) {
+            Solver::solveUpsampling(space, upsamplingScale, upsamplingTable);
 
-            Loader::saveUpsampling(file, upsamplingScale, upsamplingLUT);
+            Loader::saveUpsampling(file, upsamplingScale, upsamplingTable);
         }
     }
     catch (const std::exception & exception) {

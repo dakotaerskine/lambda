@@ -4,6 +4,7 @@
 
 #include "core/constants.h"
 #include "shading/fluorophore.h"
+#include "shading/image.h"
 #include "shading/material.h"
 #include "shading/medium.h"
 #include "shading/texture.h"
@@ -12,176 +13,538 @@
 
 namespace lambda {
     namespace {
-        class FresnelTest : public RandomizedTest {
+        class ImageTest : public GeometryTest {};
+
+        TEST_F(ImageTest, DefaultImageIsEmpty) {
+            Image<1> image;
+
+            EXPECT_EQ(image.getWidth(), 0);
+            EXPECT_EQ(image.getHeight(), 0);
+        }
+
+        TEST_F(ImageTest, StoresDimensions) {
+            Vector<Float, 1> pixels[6];
+
+            Image<1> image(3, 2, pixels);
+
+            EXPECT_EQ(image.getWidth(), 3);
+            EXPECT_EQ(image.getHeight(), 2);
+        }
+
+        TEST_F(ImageTest, MinimumMaximumAndAverageSpanAllPixelsAndChannels) {
+            ColorSpace space(constants::CHROMATICITIES_SRGB);
+
+            Vector<Float, 3> pixels[4] = {Vector<Float, 3>(1, 2, 3), Vector<Float, 3>(-4, 5, 6), Vector<Float, 3>(7, 8, 9), Vector<Float, 3>(0, 0, 10)};
+
+            Image<3> image(&space, 2, 2, pixels);
+
+            EXPECT_EQ(image.getMin(), 0);
+            EXPECT_EQ(image.getMax(), 10);
+            EXPECT_NEAR(image.getAverage(), Float(47) / 12, tolerances::STANDARD);
+        }
+
+        TEST_F(ImageTest, PixelAverageAveragesItsChannels) {
+            ColorSpace space(constants::CHROMATICITIES_SRGB);
+
+            Vector<Float, 3> pixels[2] = {Vector<Float, 3>(1, 2, 3), Vector<Float, 3>(0, 0, 9)};
+
+            Image<3> image(&space, 2, 1, pixels);
+
+            EXPECT_NEAR(image.getAverage(0, 0), 2, tolerances::STANDARD);
+            EXPECT_NEAR(image.getAverage(1, 0), 3, tolerances::STANDARD);
+        }
+
+        TEST_F(ImageTest, EvaluationReproducesTexelCenters) {
+            Vector<Float, 1> pixels[4] = {Vector<Float, 1>(0), Vector<Float, 1>(1), Vector<Float, 1>(2), Vector<Float, 1>(3)};
+
+            Image<1> image(2, 2, pixels);
+
+            for (int j = 0; j < 2; j++)
+                for (int i = 0; i < 2; i++) EXPECT_NEAR(image.evaluate((Float(i) + Float(0.5)) / 2, (Float(j) + Float(0.5)) / 2), Float(j * 2 + i), tolerances::STANDARD);
+        }
+
+        TEST_F(ImageTest, EvaluationBlendsNeighboringTexelsBilinearly) {
+            Vector<Float, 1> pixels[4] = {Vector<Float, 1>(0), Vector<Float, 1>(1), Vector<Float, 1>(2), Vector<Float, 1>(3)};
+
+            Image<1> image(2, 2, pixels);
+
+            EXPECT_NEAR(image.evaluate(Float(0.5), Float(0.5)), Float(1.5), tolerances::STANDARD);
+            EXPECT_NEAR(image.evaluate(Float(0.5), Float(0.25)), Float(0.5), tolerances::STANDARD);
+            EXPECT_NEAR(image.evaluate(Float(0.25), Float(0.5)), 1, tolerances::STANDARD);
+        }
+
+        TEST_F(ImageTest, EvaluationWrapsHorizontally) {
+            Vector<Float, 1> pixels[4] = {Vector<Float, 1>(0), Vector<Float, 1>(1), Vector<Float, 1>(2), Vector<Float, 1>(3)};
+
+            Image<1> image(2, 2, pixels);
+
+            EXPECT_NEAR(image.evaluate(Float(1.25), Float(0.25)), image.evaluate(Float(0.25), Float(0.25)), tolerances::STANDARD);
+            EXPECT_NEAR(image.evaluate(Float(-0.25), Float(0.25)), image.evaluate(Float(0.75), Float(0.25)), tolerances::STANDARD);
+        }
+
+        TEST_F(ImageTest, EvaluationClampsVertically) {
+            Vector<Float, 1> pixels[4] = {Vector<Float, 1>(0), Vector<Float, 1>(1), Vector<Float, 1>(2), Vector<Float, 1>(3)};
+
+            Image<1> image(2, 2, pixels);
+
+            EXPECT_NEAR(image.evaluate(Float(0.25), -5), image.evaluate(Float(0.25), Float(0.25)), tolerances::STANDARD);
+            EXPECT_NEAR(image.evaluate(Float(0.25), 5), image.evaluate(Float(0.25), Float(0.75)), tolerances::STANDARD);
+        }
+
+        class SurfaceTest : public RandomizedTest {
             protected:
                 Intersection intersection;
 
-                Material makeCoating(Float n, Float thickness) { return Material::makeCoated(1, allocator.make(makeComplexSpectrum(Complex(n))), allocator.make(makeScalarTexture(thickness)), nullptr); }
+                void SetUp() override {
+                    intersection.transformedNormal = Vector<Float, 3>(0, 1, 0);
+                    intersection.transformedTangent = Vector<Float, 3>(1, 0, 0);
+                    intersection.geometricNormal = intersection.transformedNormal;
+                    intersection.frontFacing = true;
+                    intersection.useTransformed = true;
+                    intersection.isSurface = true;
+                }
         };
 
-        TEST_F(FresnelTest, AirToGlassAtNormalIncidenceReflectsFourPercent) {
-            Float n = Float(1.5);
+        class TextureTest : public SurfaceTest {
+            protected:
+                ScalarTexturePointer makeImageTexture(int width, int height, Vector<Float, 1> * pixels) { return allocator.make(ImageTexture<1>(allocator.make(Image<1>(width, height, pixels)), 1, 1, 0, 0)); }
 
-            Float reflectance = 0;
-            Float transmittance = 0;
+                SpectrumTexturePointer makeImageSpectrumTexture(int width, int height, Vector<Float, 1> * pixels) { return allocator.make(ScalarSpectrumTexture(makeImageTexture(width, height, pixels))); }
 
-            Material::fresnelReflectanceTransmittance(nullptr, intersection, Complex(1), Complex(n), 1, 550, reflectance, transmittance);
+                template <typename T>
+                void expectMatchesDirect(ScalarTexturePointer pointer, const T & texture) {
+                    EXPECT_EQ(pointer.getMin(), texture.getMin());
+                    EXPECT_EQ(pointer.getMax(), texture.getMax());
+                    EXPECT_EQ(pointer.getAverage(), texture.getAverage());
+                    EXPECT_EQ(pointer.getWidth(), texture.getWidth());
+                    EXPECT_EQ(pointer.getHeight(), texture.getHeight());
+                    EXPECT_EQ(pointer.getAverage(1, 0), texture.getAverage(1, 0));
+                    EXPECT_EQ(pointer.evaluate(intersection), texture.evaluate(intersection));
+                }
 
-            EXPECT_NEAR(reflectance, (n - 1) * (n - 1) / ((n + 1) * (n + 1)), tolerances::STANDARD);
-            EXPECT_NEAR(reflectance + transmittance, 1, tolerances::STANDARD);
+                template <typename T>
+                void expectMatchesDirect(SpectrumTexturePointer pointer, const T & texture) {
+                    EXPECT_EQ(pointer.getMin(), texture.getMin());
+                    EXPECT_EQ(pointer.getMax(), texture.getMax());
+                    EXPECT_EQ(pointer.getAverage(), texture.getAverage());
+                    EXPECT_EQ(pointer.getWidth(), texture.getWidth());
+                    EXPECT_EQ(pointer.getHeight(), texture.getHeight());
+                    EXPECT_EQ(pointer.getAverage(1, 0), texture.getAverage(1, 0));
+                    EXPECT_EQ(pointer.evaluate(intersection, 550), texture.evaluate(intersection, 550));
+                }
+        };
+
+        TEST_F(TextureTest, ScalarTexturePointerDispatchesToTheWrappedType) {
+            Vector<Float, 1> pixels[4] = {Vector<Float, 1>(5), Vector<Float, 1>(6), Vector<Float, 1>(7), Vector<Float, 1>(8)};
+
+            intersection.textureCoordinate = Vector<Float, 2>(Float(0.3), Float(0.7));
+            intersection.transformedPoint = Vector<Float, 3>(Float(0.3), Float(1.7), Float(2.2));
+
+            ConstantScalarTexture * constant = allocator.make(ConstantScalarTexture(2));
+            ScaleTexture<ScalarTexturePointer> * scale = allocator.make(ScaleTexture<ScalarTexturePointer>(makeScalarTexture(2), makeScalarTexture(3)));
+            MixTexture<ScalarTexturePointer> * mix = allocator.make(MixTexture<ScalarTexturePointer>(makeScalarTexture(2), makeScalarTexture(6), makeScalarTexture(Float(0.25))));
+            CheckerTexture<ScalarTexturePointer> * checker = allocator.make(CheckerTexture<ScalarTexturePointer>(makeScalarTexture(1), makeScalarTexture(4), 2, 2, 0, 0));
+            PerlinScalarTexture * perlin = allocator.make(PerlinScalarTexture(2, Float(0.5), 3));
+            WorleyScalarTexture * worley = allocator.make(WorleyScalarTexture(3, Float(0.5), 2));
+            ImageTexture<1> * image = allocator.make(ImageTexture<1>(allocator.make(Image<1>(2, 2, pixels)), 1, 1, 0, 0));
+
+            expectMatchesDirect(constant, *constant);
+            expectMatchesDirect(scale, *scale);
+            expectMatchesDirect(mix, *mix);
+            expectMatchesDirect(checker, *checker);
+            expectMatchesDirect(perlin, *perlin);
+            expectMatchesDirect(worley, *worley);
+            expectMatchesDirect(image, *image);
         }
 
-        TEST_F(FresnelTest, NormalIncidenceOnConductor) {
-            Float reflectance = 0;
-            Float transmittance = 0;
+        TEST_F(TextureTest, SpectrumTexturePointerDispatchesToTheWrappedType) {
+            ColorSpace space(constants::CHROMATICITIES_SRGB);
 
-            Material::fresnelReflectanceTransmittance(nullptr, intersection, Complex(1), Complex(Float(0.2), 3), 1, 550, reflectance, transmittance);
+            Vector<Float, 3> pixels[2] = {Vector<Float, 3>(Float(0.2), Float(0.3), Float(0.4)), Vector<Float, 3>(Float(0.6), Float(0.7), Float(0.8))};
 
-            EXPECT_NEAR(reflectance, (Float(0.8) * Float(0.8) + 9) / (Float(1.2) * Float(1.2) + 9), tolerances::STANDARD);
-            EXPECT_NEAR(transmittance, 0, tolerances::STANDARD);
+            intersection.textureCoordinate = Vector<Float, 2>(Float(0.3), Float(0.7));
+
+            ConstantSpectrumTexture * constant = allocator.make(ConstantSpectrumTexture(makeSpectrum(2)));
+            ScalarSpectrumTexture * scalar = allocator.make(ScalarSpectrumTexture(makeScalarTexture(5)));
+            ScaleTexture<SpectrumTexturePointer> * scale = allocator.make(ScaleTexture<SpectrumTexturePointer>(makeSpectrumTexture(2), makeSpectrumTexture(3)));
+            MixTexture<SpectrumTexturePointer> * mix = allocator.make(MixTexture<SpectrumTexturePointer>(makeSpectrumTexture(2), makeSpectrumTexture(6), makeScalarTexture(Float(0.25))));
+            CheckerTexture<SpectrumTexturePointer> * checker = allocator.make(CheckerTexture<SpectrumTexturePointer>(makeSpectrumTexture(1), makeSpectrumTexture(4), 2, 2, 0, 0));
+            ImageTexture<3> * image = allocator.make(ImageTexture<3>(allocator.make(Image<3>(&space, 2, 1, pixels)), 1, 1, 0, 0));
+
+            expectMatchesDirect(constant, *constant);
+            expectMatchesDirect(scalar, *scalar);
+            expectMatchesDirect(scale, *scale);
+            expectMatchesDirect(mix, *mix);
+            expectMatchesDirect(checker, *checker);
+            expectMatchesDirect(image, *image);
         }
 
-        TEST_F(FresnelTest, GlassToAirBeyondCriticalAngleReflectsTotally) {
-            Float n = Float(1.5);
-            Float cosThetaI = std::cos(std::asin(1 / n) + Float(0.1));
+        TEST_F(TextureTest, ScalarConstant) {
+            ConstantScalarTexture texture(Float(0.7));
 
-            Float reflectance = 0;
-            Float transmittance = 0;
-
-            Material::fresnelReflectanceTransmittance(nullptr, intersection, Complex(n), Complex(1), cosThetaI, 550, reflectance, transmittance);
-
-            EXPECT_NEAR(reflectance, 1, tolerances::STANDARD);
-            EXPECT_NEAR(transmittance, 0, tolerances::STANDARD);
+            EXPECT_EQ(texture.evaluate(intersection), Float(0.7));
+            EXPECT_EQ(texture.getMin(), Float(0.7));
+            EXPECT_EQ(texture.getMax(), Float(0.7));
+            EXPECT_EQ(texture.getAverage(), Float(0.7));
+            EXPECT_EQ(texture.getAverage(3, 5), Float(0.7));
+            EXPECT_EQ(texture.getWidth(), 1);
+            EXPECT_EQ(texture.getHeight(), 1);
         }
 
-        TEST_F(FresnelTest, AirToGlassAtBrewsterAngleReflectsOnlySPolarization) {
-            Float n = Float(1.5);
-            Float thetaI = std::atan(n);
-            Float thetaT = constants::PI / 2 - thetaI;
-            Float amplitudeS = std::sin(thetaI - thetaT) / std::sin(thetaI + thetaT);
+        TEST_F(TextureTest, ScalarScaleMultipliesOperands) {
+            ScaleTexture<ScalarTexturePointer> texture(makeScalarTexture(2), makeScalarTexture(3));
 
-            Float reflectance = 0;
-            Float transmittance = 0;
-
-            Material::fresnelReflectanceTransmittance(nullptr, intersection, Complex(1), Complex(n), std::cos(thetaI), 550, reflectance, transmittance);
-
-            EXPECT_NEAR(reflectance, Float(0.5) * amplitudeS * amplitudeS, tolerances::STANDARD);
+            EXPECT_NEAR(texture.evaluate(intersection), 6, tolerances::STANDARD);
         }
 
-        TEST_F(FresnelTest, DielectricConservesEnergy) {
-            for (Float cosThetaI = Float(0.05); cosThetaI <= 1; cosThetaI += Float(0.05)) {
-                Float reflectance = 0;
-                Float transmittance = 0;
+        TEST_F(TextureTest, ScalarMixInterpolatesByFactor) {
+            MixTexture<ScalarTexturePointer> texture(makeScalarTexture(2), makeScalarTexture(6), makeScalarTexture(Float(0.25)));
 
-                Material::fresnelReflectanceTransmittance(nullptr, intersection, Complex(1), Complex(Float(1.5)), cosThetaI, 550, reflectance, transmittance);
+            EXPECT_NEAR(texture.evaluate(intersection), 3, tolerances::STANDARD);
+        }
 
-                EXPECT_NEAR(reflectance + transmittance, 1, tolerances::ACCUMULATED);
+        TEST_F(TextureTest, ScalarCheckerAlternatesByCell) {
+            CheckerTexture<ScalarTexturePointer> texture(makeScalarTexture(1), makeScalarTexture(2), 2, 2, 0, 0);
 
-                Material::fresnelReflectanceTransmittance(nullptr, intersection, Complex(Float(1.5)), Complex(1), cosThetaI, 550, reflectance, transmittance);
+            Float coordinates[4][2] = {{Float(0.1), Float(0.1)}, {Float(0.6), Float(0.1)}, {Float(0.6), Float(0.6)}, {Float(-0.1), Float(0.1)} };
+            Float expected[4] = {1, 2, 1, 2};
 
-                EXPECT_NEAR(reflectance + transmittance, 1, tolerances::ACCUMULATED);
+            for (int i = 0; i < 4; i++) {
+                intersection.textureCoordinate = Vector<Float, 2>(coordinates[i][0], coordinates[i][1]);
+
+                EXPECT_EQ(texture.evaluate(intersection), expected[i]);
             }
         }
 
-        TEST_F(FresnelTest, ReflectanceGrowsTowardGrazingIncidence) {
-            Float previous = 0;
+        TEST_F(TextureTest, ScalarCheckerAppliesOffset) {
+            CheckerTexture<ScalarTexturePointer> texture(makeScalarTexture(1), makeScalarTexture(2), 1, 1, Float(0.5), 0);
 
-            for (Float cosThetaI = 1; cosThetaI > Float(0.02); cosThetaI -= Float(0.02)) {
-                Float reflectance = 0;
-                Float transmittance = 0;
+            intersection.textureCoordinate = Vector<Float, 2>(Float(0.25), Float(0.25));
 
-                Material::fresnelReflectanceTransmittance(nullptr, intersection, Complex(1), Complex(Float(1.5)), cosThetaI, 550, reflectance, transmittance);
+            EXPECT_EQ(texture.evaluate(intersection), 1);
 
-                EXPECT_GE(reflectance, previous);
+            intersection.textureCoordinate = Vector<Float, 2>(Float(0.75), Float(0.25));
 
-                previous = reflectance;
-            }
-
-            EXPECT_GT(previous, Float(0.5));
+            EXPECT_EQ(texture.evaluate(intersection), 2);
         }
 
-        TEST_F(FresnelTest, ReflectanceIsSymmetricAcrossInterface) {
-            Float cosThetaI = std::cos(constants::PI / 4);
-            Float cosThetaT = std::sqrt(1 - (1 - cosThetaI * cosThetaI) / (Float(1.5) * Float(1.5)));
+        TEST_F(TextureTest, ScalarCheckerStatistics) {
+            CheckerTexture<ScalarTexturePointer> texture(makeScalarTexture(4), makeScalarTexture(2), 1, 1, 0, 0);
 
-            Float entering = 0;
-            Float leaving = 0;
-            Float transmittance = 0;
-
-            Material::fresnelReflectanceTransmittance(nullptr, intersection, Complex(1), Complex(Float(1.5)), cosThetaI, 550, entering, transmittance);
-            Material::fresnelReflectanceTransmittance(nullptr, intersection, Complex(Float(1.5)), Complex(1), cosThetaT, 550, leaving, transmittance);
-
-            EXPECT_NEAR(entering, leaving, tolerances::STANDARD);
+            EXPECT_EQ(texture.getMin(), 2);
+            EXPECT_EQ(texture.getMax(), 4);
+            EXPECT_EQ(texture.getAverage(), 3);
+            EXPECT_EQ(texture.getWidth(), 0);
+            EXPECT_EQ(texture.getHeight(), 0);
         }
 
-        TEST_F(FresnelTest, QuarterWaveCoatingCancelsReflectionAtNormalIncidence) {
-            Float n = std::sqrt(Float(1.5));
-            Float lambda = 550;
+        TEST_F(TextureTest, ScalarPerlinSingleOctaveMatchesNoise) {
+            PerlinScalarTexture texture(2, Float(0.5), 1);
 
-            Material coating = makeCoating(n, lambda / (4 * n));
+            intersection.transformedPoint = Vector<Float, 3>(Float(0.3), Float(0.6), Float(0.9));
 
-            Float reflectance = 0;
-            Float transmittance = 0;
-
-            Material::fresnelReflectanceTransmittance(&coating, intersection, Complex(1), Complex(Float(1.5)), 1, lambda, reflectance, transmittance);
-
-            EXPECT_NEAR(reflectance, 0, tolerances::STANDARD);
-            EXPECT_NEAR(transmittance, 1, tolerances::STANDARD);
+            EXPECT_EQ(texture.evaluate(intersection), utils::perlin(2 * intersection.transformedPoint));
         }
 
-        TEST_F(FresnelTest, ThinFilmMatchesAiryFormula) {
-            Float n0 = 1;
-            Float n1 = Float(1.38);
-            Float n2 = Float(1.5);
-            Float lambda = 550;
+        TEST_F(TextureTest, ScalarPerlinNormalizesOctaves) {
+            PerlinScalarTexture texture(1, Float(0.5), 4);
 
-            for (Float thickness = 20; thickness <= 300; thickness += 40) {
-                Material coating = makeCoating(n1, thickness);
+            EXPECT_EQ(texture.getMin(), 0);
+            EXPECT_EQ(texture.getMax(), 1);
+            EXPECT_EQ(texture.getAverage(), Float(0.5));
 
-                Float reflectance = 0;
-                Float transmittance = 0;
+            for (Float x = 0; x < 3; x += Float(0.37)) {
+                intersection.transformedPoint = Vector<Float, 3>(x, Float(0.4), Float(0.2));
 
-                Material::fresnelReflectanceTransmittance(&coating, intersection, Complex(n0), Complex(n2), 1, lambda, reflectance, transmittance);
-
-                Complex r01((n0 - n1) / (n0 + n1));
-                Complex r12((n1 - n2) / (n1 + n2));
-                Complex phase = exp(Complex(0, 4 * constants::PI * n1 * thickness / lambda));
-
-                Float expected = abs((r01 + r12 * phase) / (Complex(1) + r01 * r12 * phase));
-
-                EXPECT_NEAR(reflectance, expected * expected, tolerances::ACCUMULATED);
-                EXPECT_NEAR(reflectance + transmittance, 1, tolerances::ACCUMULATED);
+                EXPECT_GE(texture.evaluate(intersection), 0);
+                EXPECT_LE(texture.evaluate(intersection), 1);
             }
         }
 
-        TEST_F(FresnelTest, ThinFilmRepeatsWithHalfWavelengthThickness) {
-            Float n = Float(1.38);
-            Float lambda = 550;
+        TEST_F(TextureTest, ScalarPerlinHonorsPointSelection) {
+            PerlinScalarTexture texture(1, Float(0.5), 1);
 
-            Material thin = makeCoating(n, 100);
-            Material thick = makeCoating(n, 100 + lambda / (2 * n));
+            intersection.point = Vector<Float, 3>(Float(0.3), Float(0.6), Float(0.9));
+            intersection.transformedPoint = Vector<Float, 3>(Float(1.7), Float(2.2), Float(0.4));
 
-            Float thinReflectance = 0;
-            Float thickReflectance = 0;
-            Float transmittance = 0;
+            intersection.useTransformed = true;
 
-            Material::fresnelReflectanceTransmittance(&thin, intersection, Complex(1), Complex(Float(1.5)), 1, lambda, thinReflectance, transmittance);
-            Material::fresnelReflectanceTransmittance(&thick, intersection, Complex(1), Complex(Float(1.5)), 1, lambda, thickReflectance, transmittance);
+            EXPECT_EQ(texture.evaluate(intersection), utils::perlin(intersection.transformedPoint));
 
-            EXPECT_NEAR(thinReflectance, thickReflectance, tolerances::ACCUMULATED);
+            intersection.useTransformed = false;
+
+            EXPECT_EQ(texture.evaluate(intersection), utils::perlin(intersection.point));
         }
 
-        TEST_F(FresnelTest, VanishingThinFilmMatchesBareInterface) {
-            Material coating = makeCoating(Float(1.38), Float(1e-3));
+        TEST_F(TextureTest, ScalarWorleySingleOctaveMatchesNoise) {
+            WorleyScalarTexture texture(3, Float(0.5), 1);
 
-            Float coated = 0;
-            Float bare = 0;
-            Float transmittance = 0;
+            intersection.transformedPoint = Vector<Float, 3>(Float(0.3), Float(0.6), Float(0.9));
 
-            Material::fresnelReflectanceTransmittance(&coating, intersection, Complex(1), Complex(Float(1.5)), 1, 550, coated, transmittance);
-            Material::fresnelReflectanceTransmittance(nullptr, intersection, Complex(1), Complex(Float(1.5)), 1, 550, bare, transmittance);
+            EXPECT_EQ(texture.evaluate(intersection), utils::worley(3 * intersection.transformedPoint));
+        }
 
-            EXPECT_NEAR(coated, bare, tolerances::ACCUMULATED);
+        TEST_F(TextureTest, ScalarWorleyHonorsPointSelection) {
+            WorleyScalarTexture texture(1, Float(0.5), 1);
+
+            intersection.point = Vector<Float, 3>(Float(0.3), Float(0.6), Float(0.9));
+            intersection.transformedPoint = Vector<Float, 3>(Float(1.7), Float(2.2), Float(0.4));
+
+            intersection.useTransformed = false;
+
+            EXPECT_EQ(texture.evaluate(intersection), utils::worley(intersection.point));
+        }
+
+        TEST_F(TextureTest, ScalarImageStatistics) {
+            Vector<Float, 1> pixels[4] = {Vector<Float, 1>(), Vector<Float, 1>(1), Vector<Float, 1>(2), Vector<Float, 1>(3)};
+
+            ImageTexture<1> texture(allocator.make(Image<1>(2, 2, pixels)), 1, 1, 0, 0);
+
+            EXPECT_EQ(texture.getMin(), 0);
+            EXPECT_EQ(texture.getMax(), 3);
+            EXPECT_EQ(texture.getAverage(), Float(1.5));
+            EXPECT_EQ(texture.getWidth(), 2);
+            EXPECT_EQ(texture.getHeight(), 2);
+        }
+
+        TEST_F(TextureTest, ScalarImageReproducesTexelCenters) {
+            Vector<Float, 1> pixels[4] = {Vector<Float, 1>(), Vector<Float, 1>(1), Vector<Float, 1>(2), Vector<Float, 1>(3)};
+
+            ImageTexture<1> texture(allocator.make(Image<1>(2, 2, pixels)), 1, 1, 0, 0);
+
+            for (int y = 0; y < 2; y++)
+                for (int x = 0; x < 2; x++) {
+                    intersection.textureCoordinate = Vector<Float, 2>((Float(x) + Float(0.5)) / 2, (Float(y) + Float(0.5)) / 2);
+
+                    EXPECT_NEAR(texture.evaluate(intersection), pixels[y * 2 + x][0], tolerances::STANDARD);
+                }
+        }
+
+        TEST_F(TextureTest, ScalarImageTransformsCoordinates) {
+            Vector<Float, 1> pixels[4] = {Vector<Float, 1>(), Vector<Float, 1>(1), Vector<Float, 1>(2), Vector<Float, 1>(3)};
+
+            ImageTexture<1> texture(allocator.make(Image<1>(2, 2, pixels)), 2, 1, 0, 0);
+
+            intersection.textureCoordinate = Vector<Float, 2>(Float(0.125), Float(0.25));
+
+            EXPECT_NEAR(texture.evaluate(intersection), 0, tolerances::STANDARD);
+
+            EXPECT_EQ(texture.getWidth(), 0);
+            EXPECT_EQ(texture.getHeight(), 0);
+            EXPECT_EQ(texture.getAverage(1, 1), Float(1.5));
+        }
+
+        TEST_F(TextureTest, ScalarImageTexelAverageWraps) {
+            Vector<Float, 1> pixels[4] = {Vector<Float, 1>(), Vector<Float, 1>(1), Vector<Float, 1>(2), Vector<Float, 1>(3)};
+
+            ImageTexture<1> texture(allocator.make(Image<1>(2, 2, pixels)), 1, 1, 0, 0);
+
+            EXPECT_EQ(texture.getAverage(1, 0), 1);
+            EXPECT_EQ(texture.getAverage(-1, 0), 1);
+            EXPECT_EQ(texture.getAverage(2, 1), 2);
+            EXPECT_EQ(texture.getAverage(0, -1), 2);
+        }
+
+        TEST_F(TextureTest, ScalarScaleResolvesDimensionsToLargerCompatibleSize) {
+            Vector<Float, 1> a[4] = {Vector<Float, 1>(1), Vector<Float, 1>(2), Vector<Float, 1>(3), Vector<Float, 1>(4)};
+            Vector<Float, 1> b[2] = {Vector<Float, 1>(10), Vector<Float, 1>(20)};
+
+            ScaleTexture<ScalarTexturePointer> product(makeImageTexture(4, 1, a), makeImageTexture(2, 1, b));
+
+            EXPECT_EQ(product.getWidth(), 4);
+            EXPECT_EQ(product.getHeight(), 1);
+
+            EXPECT_EQ(product.getAverage(0, 0), 10);
+            EXPECT_EQ(product.getAverage(1, 0), 20);
+            EXPECT_EQ(product.getAverage(2, 0), 60);
+            EXPECT_EQ(product.getAverage(3, 0), 80);
+        }
+
+        TEST_F(TextureTest, ScalarScaleDropsIncompatibleDimensions) {
+            Vector<Float, 1> wide[3] = {Vector<Float, 1>(1), Vector<Float, 1>(2), Vector<Float, 1>(3)};
+            Vector<Float, 1> narrow[2] = {Vector<Float, 1>(10), Vector<Float, 1>(20)};
+
+            ScaleTexture<ScalarTexturePointer> horizontal(makeImageTexture(3, 1, wide), makeImageTexture(2, 1, narrow));
+            ScaleTexture<ScalarTexturePointer> vertical(makeImageTexture(1, 3, wide), makeImageTexture(1, 2, narrow));
+
+            EXPECT_EQ(horizontal.getWidth(), 0);
+            EXPECT_EQ(vertical.getHeight(), 0);
+
+            EXPECT_EQ(horizontal.getAverage(1, 0), 40);
+            EXPECT_EQ(horizontal.getAverage(2, 0), 30);
+        }
+
+        TEST_F(TextureTest, ScalarMixResolvesDimensionsAndInterpolatesTexels) {
+            Vector<Float, 1> a[4] = {Vector<Float, 1>(1), Vector<Float, 1>(2), Vector<Float, 1>(3), Vector<Float, 1>(4)};
+            Vector<Float, 1> b[2] = {Vector<Float, 1>(10), Vector<Float, 1>(20)};
+
+            MixTexture<ScalarTexturePointer> mixed(makeImageTexture(4, 1, a), makeImageTexture(2, 1, b), makeScalarTexture(Float(0.25)));
+
+            EXPECT_EQ(mixed.getWidth(), 4);
+
+            EXPECT_NEAR(mixed.getAverage(0, 0), Float(0.75) * 1 + Float(0.25) * 10, tolerances::STANDARD);
+            EXPECT_NEAR(mixed.getAverage(3, 0), Float(0.75) * 4 + Float(0.25) * 20, tolerances::STANDARD);
+        }
+
+        TEST_F(TextureTest, ScalarMixDropsIncompatibleDimensions) {
+            Vector<Float, 1> wide[3] = {Vector<Float, 1>(1), Vector<Float, 1>(2), Vector<Float, 1>(3)};
+            Vector<Float, 1> narrow[2] = {Vector<Float, 1>(10), Vector<Float, 1>(20)};
+
+            ScalarTexturePointer factor = makeScalarTexture(Float(0.5));
+
+            EXPECT_EQ(MixTexture<ScalarTexturePointer>(makeImageTexture(3, 1, wide), makeImageTexture(2, 1, narrow), factor).getWidth(), 0);
+            EXPECT_EQ(MixTexture<ScalarTexturePointer>(makeImageTexture(1, 3, wide), makeImageTexture(1, 2, narrow), factor).getHeight(), 0);
+        }
+
+        TEST_F(TextureTest, ScalarProceduralTexturesHaveTexelIndependentAverage) {
+            CheckerTexture<ScalarTexturePointer> checker(makeScalarTexture(1), makeScalarTexture(3), 2, 2, 0, 0);
+
+            PerlinScalarTexture perlin(2, Float(0.5), 3);
+            WorleyScalarTexture worley(2, Float(0.5), 3);
+
+            EXPECT_EQ(checker.getAverage(5, 7), checker.getAverage());
+            EXPECT_EQ(perlin.getAverage(5, 7), perlin.getAverage());
+            EXPECT_EQ(worley.getAverage(5, 7), worley.getAverage());
+        }
+
+        TEST_F(TextureTest, SpectrumScaleResolvesDimensionsToLargerCompatibleSize) {
+            Vector<Float, 1> a[4] = {Vector<Float, 1>(1), Vector<Float, 1>(2), Vector<Float, 1>(3), Vector<Float, 1>(4)};
+            Vector<Float, 1> b[2] = {Vector<Float, 1>(10), Vector<Float, 1>(20)};
+
+            ScaleTexture<SpectrumTexturePointer> product(makeImageSpectrumTexture(4, 1, a), makeImageSpectrumTexture(2, 1, b));
+
+            EXPECT_EQ(product.getWidth(), 4);
+            EXPECT_EQ(product.getHeight(), 1);
+
+            EXPECT_EQ(product.getAverage(0, 0), 10);
+            EXPECT_EQ(product.getAverage(3, 0), 80);
+        }
+
+        TEST_F(TextureTest, SpectrumScaleDropsIncompatibleDimensions) {
+            Vector<Float, 1> wide[3] = {Vector<Float, 1>(1), Vector<Float, 1>(2), Vector<Float, 1>(3)};
+            Vector<Float, 1> narrow[2] = {Vector<Float, 1>(10), Vector<Float, 1>(20)};
+
+            EXPECT_EQ(ScaleTexture<SpectrumTexturePointer>(makeImageSpectrumTexture(3, 1, wide), makeImageSpectrumTexture(2, 1, narrow)).getWidth(), 0);
+            EXPECT_EQ(ScaleTexture<SpectrumTexturePointer>(makeImageSpectrumTexture(1, 3, wide), makeImageSpectrumTexture(1, 2, narrow)).getHeight(), 0);
+        }
+
+        TEST_F(TextureTest, SpectrumMixResolvesDimensionsAndInterpolatesTexels) {
+            Vector<Float, 1> a[4] = {Vector<Float, 1>(1), Vector<Float, 1>(2), Vector<Float, 1>(3), Vector<Float, 1>(4)};
+            Vector<Float, 1> b[2] = {Vector<Float, 1>(10), Vector<Float, 1>(20)};
+
+            MixTexture<SpectrumTexturePointer> mixed(makeImageSpectrumTexture(4, 1, a), makeImageSpectrumTexture(2, 1, b), makeScalarTexture(Float(0.25)));
+
+            EXPECT_EQ(mixed.getWidth(), 4);
+
+            EXPECT_NEAR(mixed.getAverage(0, 0), Float(0.75) * 1 + Float(0.25) * 10, tolerances::STANDARD);
+            EXPECT_NEAR(mixed.getAverage(3, 0), Float(0.75) * 4 + Float(0.25) * 20, tolerances::STANDARD);
+        }
+
+        TEST_F(TextureTest, SpectrumMixDropsIncompatibleDimensions) {
+            Vector<Float, 1> wide[3] = {Vector<Float, 1>(1), Vector<Float, 1>(2), Vector<Float, 1>(3)};
+            Vector<Float, 1> narrow[2] = {Vector<Float, 1>(10), Vector<Float, 1>(20)};
+
+            ScalarTexturePointer factor = makeScalarTexture(Float(0.5));
+
+            EXPECT_EQ(MixTexture<SpectrumTexturePointer>(makeImageSpectrumTexture(3, 1, wide), makeImageSpectrumTexture(2, 1, narrow), factor).getWidth(), 0);
+            EXPECT_EQ(MixTexture<SpectrumTexturePointer>(makeImageSpectrumTexture(1, 3, wide), makeImageSpectrumTexture(1, 2, narrow), factor).getHeight(), 0);
+        }
+
+        TEST_F(TextureTest, SpectrumConstantEvaluatesSpectrum) {
+            Float lambdas[2] = {400, 600};
+            Float values[2] = {1, 3};
+
+            ConstantSpectrumTexture texture(allocator.make(LinearSpectrum<Float>(2, lambdas, values)));
+
+            EXPECT_NEAR(texture.evaluate(intersection, 500), 2, tolerances::STANDARD);
+            EXPECT_EQ(texture.evaluate(intersection, 700), 0);
+            EXPECT_EQ(texture.getMin(), 0);
+            EXPECT_EQ(texture.getMax(), 3);
+            EXPECT_NEAR(texture.getAverage(), 2, tolerances::STANDARD);
+            EXPECT_EQ(texture.getWidth(), 1);
+            EXPECT_EQ(texture.getHeight(), 1);
+        }
+
+        TEST_F(TextureTest, SpectrumConstantExtremaIncludeZero) {
+            ConstantSpectrumTexture positive(makeSpectrum(2));
+            ConstantSpectrumTexture negative(makeSpectrum(-2));
+
+            EXPECT_EQ(positive.getMin(), 0);
+            EXPECT_EQ(positive.getMax(), 2);
+            EXPECT_EQ(negative.getMin(), -2);
+            EXPECT_EQ(negative.getMax(), 0);
+        }
+
+        TEST_F(TextureTest, SpectrumScalarIgnoresWavelength) {
+            ScalarSpectrumTexture texture(makeScalarTexture(Float(0.4)));
+
+            EXPECT_EQ(texture.evaluate(intersection, 400), Float(0.4));
+            EXPECT_EQ(texture.evaluate(intersection, 700), Float(0.4));
+            EXPECT_EQ(texture.getAverage(), Float(0.4));
+        }
+
+        TEST_F(TextureTest, SpectrumScaleMultipliesOperands) {
+            ScaleTexture<SpectrumTexturePointer> texture(makeSpectrumTexture(2), makeSpectrumTexture(Float(1.5)));
+
+            EXPECT_NEAR(texture.evaluate(intersection, 550), 3, tolerances::STANDARD);
+        }
+
+        TEST_F(TextureTest, SpectrumMixInterpolatesByFactor) {
+            MixTexture<SpectrumTexturePointer> texture(makeSpectrumTexture(2), makeSpectrumTexture(6), makeScalarTexture(Float(0.75)));
+
+            EXPECT_NEAR(texture.evaluate(intersection, 550), 5, tolerances::STANDARD);
+        }
+
+        TEST_F(TextureTest, SpectrumCheckerAlternatesByCell) {
+            CheckerTexture<SpectrumTexturePointer> texture(makeSpectrumTexture(1), makeSpectrumTexture(2), 2, 2, 0, 0);
+
+            intersection.textureCoordinate = Vector<Float, 2>(Float(0.1), Float(0.1));
+
+            EXPECT_EQ(texture.evaluate(intersection, 550), 1);
+
+            intersection.textureCoordinate = Vector<Float, 2>(Float(0.6), Float(0.1));
+
+            EXPECT_EQ(texture.evaluate(intersection, 550), 2);
+
+            intersection.textureCoordinate = Vector<Float, 2>(Float(-0.1), Float(0.1));
+
+            EXPECT_EQ(texture.evaluate(intersection, 550), 2);
+        }
+
+        TEST_F(TextureTest, SpectrumImageWithoutUpsamplingIsHalfScale) {
+            ColorSpace space(constants::CHROMATICITIES_SRGB);
+
+            Vector<Float, 3> pixels[1] = {Vector<Float, 3>(Float(0.4), Float(0.4), Float(0.4))};
+
+            ImageTexture<3> texture(allocator.make(Image<3>(&space, 1, 1, pixels)), 1, 1, 0, 0);
+
+            EXPECT_NEAR(texture.evaluate(intersection, 550), Float(0.5), tolerances::STANDARD);
+        }
+
+        TEST_F(TextureTest, SpectrumImagePreservesHighDynamicRange) {
+            ColorSpace space(constants::CHROMATICITIES_SRGB);
+
+            Vector<Float, 3> pixels[1] = {Vector<Float, 3>(4, 2, 1)};
+
+            ImageTexture<3> texture(allocator.make(Image<3>(&space, 1, 1, pixels)), 1, 1, 0, 0);
+
+            EXPECT_NEAR(texture.evaluate(intersection, 550), 2, tolerances::STANDARD);
+        }
+
+        TEST_F(TextureTest, SpectrumImageStatistics) {
+            ColorSpace space(constants::CHROMATICITIES_SRGB);
+
+            Vector<Float, 3> pixels[2] = {Vector<Float, 3>(0, 1, 2), Vector<Float, 3>(3, 4, -1)};
+
+            ImageTexture<3> texture(allocator.make(Image<3>(&space, 2, 1, pixels)), 1, 1, 0, 0);
+
+            EXPECT_EQ(texture.getMin(), 0);
+            EXPECT_EQ(texture.getMax(), 4);
+            EXPECT_NEAR(texture.getAverage(), Float(9) / 6, tolerances::STANDARD);
+            EXPECT_EQ(texture.getWidth(), 2);
+            EXPECT_EQ(texture.getHeight(), 1);
+            EXPECT_NEAR(texture.getAverage(0, 0), 1, tolerances::STANDARD);
+            EXPECT_NEAR(texture.getAverage(1, 0), Float(2) , tolerances::STANDARD);
         }
 
         class FluorophoreTest : public RandomizedTest {
@@ -217,12 +580,12 @@ namespace lambda {
         }
 
         TEST_F(FluorophoreTest, MaxOutShiftBoundsMultipleComponents) {
-            Float lambdasExcitation[2] = { 400, 450 };
-            Float lambdasEmission[2] = { 500, 550 };
-            Float variancesExcitation[2] = { 400, 200 };
-            Float variancesEmission[2] = { 400, 300 };
-            Float covariances[2] = { 0, 0 };
-            Float weights[2] = { Float(0.6), Float(0.4) };
+            Float lambdasExcitation[2] = {400, 450};
+            Float lambdasEmission[2] = {500, 550};
+            Float variancesExcitation[2] = {400, 200};
+            Float variancesEmission[2] = {400, 300};
+            Float covariances[2] = {0, 0};
+            Float weights[2] = {Float(0.6), Float(0.4)};
 
             Fluorophore mixture(1, 2, lambdasExcitation, lambdasEmission, variancesExcitation, variancesEmission, covariances, weights);
 
@@ -266,11 +629,11 @@ namespace lambda {
         }
 
         TEST_F(FluorophoreTest, SplitWeightsMatchSingleComponent) {
-            Float lambdasExcitation[2] = { 400, 400 };
-            Float lambdasEmission[2] = { 500, 500 };
-            Float variances[2] = { 400, 400 };
-            Float covariances[2] = { 0, 0 };
-            Float weights[2] = { Float(0.5), Float(0.5) };
+            Float lambdasExcitation[2] = {400, 400};
+            Float lambdasEmission[2] = {500, 500};
+            Float variances[2] = {400, 400};
+            Float covariances[2] = {0, 0};
+            Float weights[2] = {Float(0.5), Float(0.5)};
 
             Fluorophore split(1, 2, lambdasExcitation, lambdasEmission, variances, variances, covariances, weights);
 
@@ -362,315 +725,217 @@ namespace lambda {
             EXPECT_NEAR(Float(unshifted) / 5000, expected, 5 * std::sqrt(expected * (1 - expected) / 5000));
         }
 
-        class SurfaceTest : public RandomizedTest {
+        TEST_F(FluorophoreTest, SampleGivesUpWhenRedShiftedExcitationIsNegligible) {
+            Fluorophore distant(1, 1, allocator.make(Float(700)), allocator.make(Float(500)), allocator.make(Float(400)), allocator.make(Float(400)), allocator.make(Float(0)), allocator.make(Float(1)));
+
+            for (int i = 0; i < 100; i++) {
+                Float probabilityDensity = 1;
+
+                Float lambdaExcitation = distant.sample(500, 0, probabilityDensity, state);
+
+                EXPECT_EQ(lambdaExcitation, 500);
+                EXPECT_EQ(probabilityDensity, 0);
+            }
+        }
+
+        class FresnelTest : public RandomizedTest {
             protected:
                 Intersection intersection;
 
-                void SetUp() override {
-                    intersection.transformedNormal = Vector<Float, 3>(0, 1, 0);
-                    intersection.transformedTangent = Vector<Float, 3>(1, 0, 0);
-                    intersection.geometricNormal = intersection.transformedNormal;
-                    intersection.frontFacing = true;
-                    intersection.useTransformed = true;
-                    intersection.isSurface = true;
-                }
+                CoatedMaterial makeCoating(Float n, Float thickness) { return CoatedMaterial(1, allocator.make(makeComplexSpectrum(Complex(n))), allocator.make(makeScalarTexture(thickness)), nullptr); }
         };
 
-        class TextureTest : public SurfaceTest {};
+        TEST_F(FresnelTest, AirToGlassAtNormalIncidenceReflectsFourPercent) {
+            Float n = Float(1.5);
 
-        TEST_F(TextureTest, ScalarConstant) {
-            ScalarTexture texture = ScalarTexture::makeConstant(Float(0.7));
+            Float reflectance = 0;
+            Float transmittance = 0;
 
-            EXPECT_EQ(texture.evaluate(intersection), Float(0.7));
-            EXPECT_EQ(texture.getMin(), Float(0.7));
-            EXPECT_EQ(texture.getMax(), Float(0.7));
-            EXPECT_EQ(texture.getAverage(), Float(0.7));
-            EXPECT_EQ(texture.getAverage(3, 5), Float(0.7));
-            EXPECT_EQ(texture.getWidth(), 1);
-            EXPECT_EQ(texture.getHeight(), 1);
+            FresnelMaterial interface;
+
+            interface.fresnel(intersection, Complex(1), Complex(n), 1, 550, reflectance, transmittance);
+
+            EXPECT_NEAR(reflectance, (n - 1) * (n - 1) / ((n + 1) * (n + 1)), tolerances::STANDARD);
+            EXPECT_NEAR(reflectance + transmittance, 1, tolerances::STANDARD);
         }
 
-        TEST_F(TextureTest, ScalarScaleMultipliesOperands) {
-            ScalarTexture texture = ScalarTexture::makeScale(makeScalarTexture(2), makeScalarTexture(3));
+        TEST_F(FresnelTest, NormalIncidenceOnConductor) {
+            Float reflectance = 0;
+            Float transmittance = 0;
 
-            EXPECT_NEAR(texture.evaluate(intersection), 6, tolerances::STANDARD);
+            FresnelMaterial interface;
+
+            interface.fresnel(intersection, Complex(1), Complex(Float(0.2), 3), 1, 550, reflectance, transmittance);
+
+            EXPECT_NEAR(reflectance, (Float(0.8) * Float(0.8) + 9) / (Float(1.2) * Float(1.2) + 9), tolerances::STANDARD);
+            EXPECT_NEAR(transmittance, 0, tolerances::STANDARD);
         }
 
-        TEST_F(TextureTest, ScalarMixInterpolatesByFactor) {
-            ScalarTexture texture = ScalarTexture::makeMix(makeScalarTexture(2), makeScalarTexture(6), makeScalarTexture(Float(0.25)));
+        TEST_F(FresnelTest, GlassToAirBeyondCriticalAngleReflectsTotally) {
+            Float n = Float(1.5);
+            Float cosThetaI = std::cos(std::asin(1 / n) + Float(0.1));
 
-            EXPECT_NEAR(texture.evaluate(intersection), 3, tolerances::STANDARD);
+            Float reflectance = 0;
+            Float transmittance = 0;
+
+            FresnelMaterial interface;
+
+            interface.fresnel(intersection, Complex(n), Complex(1), cosThetaI, 550, reflectance, transmittance);
+
+            EXPECT_NEAR(reflectance, 1, tolerances::STANDARD);
+            EXPECT_NEAR(transmittance, 0, tolerances::STANDARD);
         }
 
-        TEST_F(TextureTest, ScalarCheckerAlternatesByCell) {
-            ScalarTexture texture = ScalarTexture::makeChecker(1, 2, 2, 2, 0, 0);
+        TEST_F(FresnelTest, AirToGlassAtBrewsterAngleReflectsOnlySPolarization) {
+            Float n = Float(1.5);
+            Float thetaI = std::atan(n);
+            Float thetaT = constants::PI / 2 - thetaI;
+            Float amplitudeS = std::sin(thetaI - thetaT) / std::sin(thetaI + thetaT);
 
-            Float coordinates[4][2] = { { Float(0.1), Float(0.1) }, { Float(0.6), Float(0.1) }, { Float(0.6), Float(0.6) }, { Float(-0.1), Float(0.1) } };
-            Float expected[4] = { 1, 2, 1, 2 };
+            Float reflectance = 0;
+            Float transmittance = 0;
 
-            for (int i = 0; i < 4; i++) {
-                intersection.textureCoordinate = Vector<Float, 2>(coordinates[i][0], coordinates[i][1]);
+            FresnelMaterial interface;
 
-                EXPECT_EQ(texture.evaluate(intersection), expected[i]);
+            interface.fresnel(intersection, Complex(1), Complex(n), std::cos(thetaI), 550, reflectance, transmittance);
+
+            EXPECT_NEAR(reflectance, Float(0.5) * amplitudeS * amplitudeS, tolerances::STANDARD);
+        }
+
+        TEST_F(FresnelTest, DielectricConservesEnergy) {
+            FresnelMaterial interface;
+
+            for (Float cosThetaI = Float(0.05); cosThetaI <= 1; cosThetaI += Float(0.05)) {
+                Float reflectance = 0;
+                Float transmittance = 0;
+
+                interface.fresnel(intersection, Complex(1), Complex(Float(1.5)), cosThetaI, 550, reflectance, transmittance);
+
+                EXPECT_NEAR(reflectance + transmittance, 1, tolerances::ACCUMULATED);
+
+                interface.fresnel(intersection, Complex(Float(1.5)), Complex(1), cosThetaI, 550, reflectance, transmittance);
+
+                EXPECT_NEAR(reflectance + transmittance, 1, tolerances::ACCUMULATED);
             }
         }
 
-        TEST_F(TextureTest, ScalarCheckerAppliesOffset) {
-            ScalarTexture texture = ScalarTexture::makeChecker(1, 2, 1, 1, Float(0.5), 0);
+        TEST_F(FresnelTest, ReflectanceGrowsTowardGrazingIncidence) {
+            FresnelMaterial interface;
 
-            intersection.textureCoordinate = Vector<Float, 2>(Float(0.25), Float(0.25));
+            Float previous = 0;
 
-            EXPECT_EQ(texture.evaluate(intersection), 1);
+            for (Float cosThetaI = 1; cosThetaI > Float(0.02); cosThetaI -= Float(0.02)) {
+                Float reflectance = 0;
+                Float transmittance = 0;
 
-            intersection.textureCoordinate = Vector<Float, 2>(Float(0.75), Float(0.25));
+                interface.fresnel(intersection, Complex(1), Complex(Float(1.5)), cosThetaI, 550, reflectance, transmittance);
 
-            EXPECT_EQ(texture.evaluate(intersection), 2);
+                EXPECT_GE(reflectance, previous);
+
+                previous = reflectance;
+            }
+
+            EXPECT_GT(previous, Float(0.5));
         }
 
-        TEST_F(TextureTest, ScalarCheckerStatistics) {
-            ScalarTexture texture = ScalarTexture::makeChecker(4, 2, 1, 1, 0, 0);
+        TEST_F(FresnelTest, ReflectanceIsSymmetricAcrossInterface) {
+            Float cosThetaI = std::cos(constants::PI / 4);
+            Float cosThetaT = std::sqrt(1 - (1 - cosThetaI * cosThetaI) / (Float(1.5) * Float(1.5)));
 
-            EXPECT_EQ(texture.getMin(), 2);
-            EXPECT_EQ(texture.getMax(), 4);
-            EXPECT_EQ(texture.getAverage(), 3);
-            EXPECT_EQ(texture.getWidth(), 1);
-            EXPECT_EQ(texture.getHeight(), 1);
+            Float entering = 0;
+            Float leaving = 0;
+            Float transmittance = 0;
+
+            FresnelMaterial interface;
+
+            interface.fresnel(intersection, Complex(1), Complex(Float(1.5)), cosThetaI, 550, entering, transmittance);
+            interface.fresnel(intersection, Complex(Float(1.5)), Complex(1), cosThetaT, 550, leaving, transmittance);
+
+            EXPECT_NEAR(entering, leaving, tolerances::STANDARD);
         }
 
-        TEST_F(TextureTest, ScalarPerlinSingleOctaveMatchesNoise) {
-            ScalarTexture texture = ScalarTexture::makePerlin(2, Float(0.5), 1);
+        TEST_F(FresnelTest, QuarterWaveCoatingCancelsReflectionAtNormalIncidence) {
+            Float n = std::sqrt(Float(1.5));
+            Float lambda = 550;
 
-            intersection.transformedPoint = Vector<Float, 3>(Float(0.3), Float(0.6), Float(0.9));
+            CoatedMaterial coating = makeCoating(n, lambda / (4 * n));
 
-            EXPECT_EQ(texture.evaluate(intersection), utils::perlin(2 * intersection.transformedPoint));
+            Float reflectance = 0;
+            Float transmittance = 0;
+
+            coating.fresnel(intersection, Complex(1), Complex(Float(1.5)), 1, lambda, reflectance, transmittance);
+
+            EXPECT_NEAR(reflectance, 0, tolerances::STANDARD);
+            EXPECT_NEAR(transmittance, 1, tolerances::STANDARD);
         }
 
-        TEST_F(TextureTest, ScalarPerlinNormalizesOctaves) {
-            ScalarTexture texture = ScalarTexture::makePerlin(1, Float(0.5), 4);
+        TEST_F(FresnelTest, ThinFilmMatchesAiryFormula) {
+            Float n0 = 1;
+            Float n1 = Float(1.38);
+            Float n2 = Float(1.5);
+            Float lambda = 550;
 
-            EXPECT_EQ(texture.getMin(), 0);
-            EXPECT_EQ(texture.getMax(), 1);
-            EXPECT_EQ(texture.getAverage(), Float(0.5));
+            for (Float thickness = 20; thickness <= 300; thickness += 40) {
+                CoatedMaterial coating = makeCoating(n1, thickness);
 
-            for (Float x = 0; x < 3; x += Float(0.37)) {
-                intersection.transformedPoint = Vector<Float, 3>(x, Float(0.4), Float(0.2));
+                Float reflectance = 0;
+                Float transmittance = 0;
 
-                EXPECT_GE(texture.evaluate(intersection), 0);
-                EXPECT_LE(texture.evaluate(intersection), 1);
+                coating.fresnel(intersection, Complex(n0), Complex(n2), 1, lambda, reflectance, transmittance);
+
+                Complex r01((n0 - n1) / (n0 + n1));
+                Complex r12((n1 - n2) / (n1 + n2));
+                Complex phase = exp(Complex(0, 4 * constants::PI * n1 * thickness / lambda));
+
+                Float expected = abs((r01 + r12 * phase) / (Complex(1) + r01 * r12 * phase));
+
+                EXPECT_NEAR(reflectance, expected * expected, tolerances::ACCUMULATED);
+                EXPECT_NEAR(reflectance + transmittance, 1, tolerances::ACCUMULATED);
             }
         }
 
-        TEST_F(TextureTest, ScalarPerlinHonorsPointSelection) {
-            ScalarTexture texture = ScalarTexture::makePerlin(1, Float(0.5), 1);
+        TEST_F(FresnelTest, ThinFilmRepeatsWithHalfWavelengthThickness) {
+            Float n = Float(1.38);
+            Float lambda = 550;
 
-            intersection.point = Vector<Float, 3>(Float(0.3), Float(0.6), Float(0.9));
-            intersection.transformedPoint = Vector<Float, 3>(Float(1.7), Float(2.2), Float(0.4));
+            CoatedMaterial thin = makeCoating(n, 100);
+            CoatedMaterial thick = makeCoating(n, 100 + lambda / (2 * n));
 
-            intersection.useTransformed = true;
+            Float thinReflectance = 0;
+            Float thickReflectance = 0;
+            Float transmittance = 0;
 
-            EXPECT_EQ(texture.evaluate(intersection), utils::perlin(intersection.transformedPoint));
+            thin.fresnel(intersection, Complex(1), Complex(Float(1.5)), 1, lambda, thinReflectance, transmittance);
+            thick.fresnel(intersection, Complex(1), Complex(Float(1.5)), 1, lambda, thickReflectance, transmittance);
 
-            intersection.useTransformed = false;
-
-            EXPECT_EQ(texture.evaluate(intersection), utils::perlin(intersection.point));
+            EXPECT_NEAR(thinReflectance, thickReflectance, tolerances::ACCUMULATED);
         }
 
-        TEST_F(TextureTest, ScalarWorleySingleOctaveMatchesNoise) {
-            ScalarTexture texture = ScalarTexture::makeWorley(3, Float(0.5), 1);
+        TEST_F(FresnelTest, CoatingOverAbsorptiveSubstrateTransmitsNothing) {
+            CoatedMaterial coating = makeCoating(Float(1.38), 100);
 
-            intersection.transformedPoint = Vector<Float, 3>(Float(0.3), Float(0.6), Float(0.9));
+            Float reflectance = 0;
+            Float transmittance = 1;
 
-            EXPECT_EQ(texture.evaluate(intersection), utils::worley(3 * intersection.transformedPoint));
+            coating.fresnel(intersection, Complex(1), Complex(Float(0.2), 3), 1, 550, reflectance, transmittance);
+
+            EXPECT_EQ(transmittance, 0);
+            EXPECT_GT(reflectance, 0);
+            EXPECT_LE(reflectance, 1);
         }
 
-        TEST_F(TextureTest, ScalarWorleyHonorsPointSelection) {
-            ScalarTexture texture = ScalarTexture::makeWorley(1, Float(0.5), 1);
+        TEST_F(FresnelTest, VanishingThinFilmMatchesBareInterface) {
+            CoatedMaterial coating = makeCoating(Float(1.38), Float(1e-3));
+            FresnelMaterial interface;
 
-            intersection.point = Vector<Float, 3>(Float(0.3), Float(0.6), Float(0.9));
-            intersection.transformedPoint = Vector<Float, 3>(Float(1.7), Float(2.2), Float(0.4));
+            Float coated = 0;
+            Float bare = 0;
+            Float transmittance = 0;
 
-            intersection.useTransformed = false;
+            coating.fresnel(intersection, Complex(1), Complex(Float(1.5)), 1, 550, coated, transmittance);
+            interface.fresnel(intersection, Complex(1), Complex(Float(1.5)), 1, 550, bare, transmittance);
 
-            EXPECT_EQ(texture.evaluate(intersection), utils::worley(intersection.point));
-        }
-
-        TEST_F(TextureTest, ScalarImageStatistics) {
-            Float values[4] = { 0, 1, 2, 3 };
-
-            ScalarTexture texture = ScalarTexture::makeImage(values, 2, 2, 1, 1, 0, 0);
-
-            EXPECT_EQ(texture.getMin(), 0);
-            EXPECT_EQ(texture.getMax(), 3);
-            EXPECT_EQ(texture.getAverage(), Float(1.5));
-            EXPECT_EQ(texture.getWidth(), 2);
-            EXPECT_EQ(texture.getHeight(), 2);
-        }
-
-        TEST_F(TextureTest, ScalarImageReproducesTexelCenters) {
-            Float values[4] = { 0, 1, 2, 3 };
-
-            ScalarTexture texture = ScalarTexture::makeImage(values, 2, 2, 1, 1, 0, 0);
-
-            for (int y = 0; y < 2; y++)
-                for (int x = 0; x < 2; x++) {
-                    intersection.textureCoordinate = Vector<Float, 2>((Float(x) + Float(0.5)) / 2, (Float(y) + Float(0.5)) / 2);
-
-                    EXPECT_NEAR(texture.evaluate(intersection), values[y * 2 + x], tolerances::STANDARD);
-                }
-        }
-
-        TEST_F(TextureTest, ScalarImageInterpolatesBilinearly) {
-            Float values[4] = { 0, 1, 2, 3 };
-
-            ScalarTexture texture = ScalarTexture::makeImage(values, 2, 2, 1, 1, 0, 0);
-
-            intersection.textureCoordinate = Vector<Float, 2>(Float(0.5), Float(0.5));
-
-            EXPECT_NEAR(texture.evaluate(intersection), Float(1.5), tolerances::STANDARD);
-        }
-
-        TEST_F(TextureTest, ScalarImageWrapsHorizontallyAndClampsVertically) {
-            Float values[4] = { 0, 1, 2, 3 };
-
-            ScalarTexture texture = ScalarTexture::makeImage(values, 2, 2, 1, 1, 0, 0);
-
-            intersection.textureCoordinate = Vector<Float, 2>(Float(1.25), Float(0.25));
-
-            EXPECT_NEAR(texture.evaluate(intersection), 0, tolerances::STANDARD);
-
-            intersection.textureCoordinate = Vector<Float, 2>(Float(-0.25), Float(0.25));
-
-            EXPECT_NEAR(texture.evaluate(intersection), 1, tolerances::STANDARD);
-
-            intersection.textureCoordinate = Vector<Float, 2>(Float(0.25), -5);
-
-            EXPECT_NEAR(texture.evaluate(intersection), 0, tolerances::STANDARD);
-
-            intersection.textureCoordinate = Vector<Float, 2>(Float(0.25), 5);
-
-            EXPECT_NEAR(texture.evaluate(intersection), 2, tolerances::STANDARD);
-        }
-
-        TEST_F(TextureTest, ScalarImageTransformsCoordinates) {
-            Float values[4] = { 0, 1, 2, 3 };
-
-            ScalarTexture texture = ScalarTexture::makeImage(values, 2, 2, 2, 1, 0, 0);
-
-            intersection.textureCoordinate = Vector<Float, 2>(Float(0.125), Float(0.25));
-
-            EXPECT_NEAR(texture.evaluate(intersection), 0, tolerances::STANDARD);
-
-            EXPECT_EQ(texture.getWidth(), 1);
-            EXPECT_EQ(texture.getHeight(), 1);
-            EXPECT_EQ(texture.getAverage(1, 1), Float(1.5));
-        }
-
-        TEST_F(TextureTest, ScalarImageTexelAverageWraps) {
-            Float values[4] = { 0, 1, 2, 3 };
-
-            ScalarTexture texture = ScalarTexture::makeImage(values, 2, 2, 1, 1, 0, 0);
-
-            EXPECT_EQ(texture.getAverage(1, 0), 1);
-            EXPECT_EQ(texture.getAverage(-1, 0), 1);
-            EXPECT_EQ(texture.getAverage(2, 1), 2);
-            EXPECT_EQ(texture.getAverage(0, -1), 2);
-        }
-
-        TEST_F(TextureTest, SpectrumConstantEvaluatesSpectrum) {
-            Float lambdas[2] = { 400, 600 };
-            Float values[2] = { 1, 3 };
-
-            SpectrumTexture texture = SpectrumTexture::makeConstant(allocator.make(LinearSpectrum<Float>(2, lambdas, values)));
-
-            EXPECT_NEAR(texture.evaluate(intersection, 500), 2, tolerances::STANDARD);
-            EXPECT_EQ(texture.evaluate(intersection, 700), 0);
-            EXPECT_EQ(texture.getMin(), 0);
-            EXPECT_EQ(texture.getMax(), 3);
-            EXPECT_NEAR(texture.getAverage(), 2, tolerances::STANDARD);
-            EXPECT_EQ(texture.getWidth(), 1);
-            EXPECT_EQ(texture.getHeight(), 1);
-        }
-
-        TEST_F(TextureTest, SpectrumConstantExtremaIncludeZero) {
-            SpectrumTexture positive = SpectrumTexture::makeConstant(makeSpectrum(2));
-            SpectrumTexture negative = SpectrumTexture::makeConstant(makeSpectrum(-2));
-
-            EXPECT_EQ(positive.getMin(), 0);
-            EXPECT_EQ(positive.getMax(), 2);
-            EXPECT_EQ(negative.getMin(), -2);
-            EXPECT_EQ(negative.getMax(), 0);
-        }
-
-        TEST_F(TextureTest, SpectrumScalarIgnoresWavelength) {
-            SpectrumTexture texture = SpectrumTexture::makeScalar(makeScalarTexture(Float(0.4)));
-
-            EXPECT_EQ(texture.evaluate(intersection, 400), Float(0.4));
-            EXPECT_EQ(texture.evaluate(intersection, 700), Float(0.4));
-            EXPECT_EQ(texture.getAverage(), Float(0.4));
-        }
-
-        TEST_F(TextureTest, SpectrumScaleMultipliesOperands) {
-            SpectrumTexture texture = SpectrumTexture::makeScale(makeSpectrumTexture(2), makeSpectrumTexture(Float(1.5)));
-
-            EXPECT_NEAR(texture.evaluate(intersection, 550), 3, tolerances::STANDARD);
-        }
-
-        TEST_F(TextureTest, SpectrumMixInterpolatesByFactor) {
-            SpectrumTexture texture = SpectrumTexture::makeMix(makeSpectrumTexture(2), makeSpectrumTexture(6), makeScalarTexture(Float(0.75)));
-
-            EXPECT_NEAR(texture.evaluate(intersection, 550), 5, tolerances::STANDARD);
-        }
-
-        TEST_F(TextureTest, SpectrumCheckerAlternatesByCell) {
-            SpectrumTexture texture = SpectrumTexture::makeChecker(makeSpectrum(1), makeSpectrum(2), 2, 2, 0, 0);
-
-            intersection.textureCoordinate = Vector<Float, 2>(Float(0.1), Float(0.1));
-
-            EXPECT_EQ(texture.evaluate(intersection, 550), 1);
-
-            intersection.textureCoordinate = Vector<Float, 2>(Float(0.6), Float(0.1));
-
-            EXPECT_EQ(texture.evaluate(intersection, 550), 2);
-
-            intersection.textureCoordinate = Vector<Float, 2>(Float(-0.1), Float(0.1));
-
-            EXPECT_EQ(texture.evaluate(intersection, 550), 2);
-        }
-
-        TEST_F(TextureTest, SpectrumImageWithoutUpsamplingIsHalfScale) {
-            ColorSpace space(constants::CHROMATICITIES_SRGB);
-
-            Float values[3] = { Float(0.4), Float(0.4), Float(0.4) };
-
-            SpectrumTexture texture = SpectrumTexture::makeImage(values, &space, 1, 1, 1, 1, 0, 0);
-
-            EXPECT_NEAR(texture.evaluate(intersection, 550), Float(0.5), tolerances::STANDARD);
-        }
-
-        TEST_F(TextureTest, SpectrumImagePreservesHighDynamicRange) {
-            ColorSpace space(constants::CHROMATICITIES_SRGB);
-
-            Float values[3] = { 4, 2, 1 };
-
-            SpectrumTexture texture = SpectrumTexture::makeImage(values, &space, 1, 1, 1, 1, 0, 0);
-
-            EXPECT_NEAR(texture.evaluate(intersection, 550), 2, tolerances::STANDARD);
-        }
-
-        TEST_F(TextureTest, SpectrumImageStatistics) {
-            ColorSpace space(constants::CHROMATICITIES_SRGB);
-
-            Float values[6] = { 0, 1, 2, 3, 4, -1 };
-
-            SpectrumTexture texture = SpectrumTexture::makeImage(values, &space, 2, 1, 1, 1, 0, 0);
-
-            EXPECT_EQ(texture.getMin(), 0);
-            EXPECT_EQ(texture.getMax(), 4);
-            EXPECT_NEAR(texture.getAverage(), Float(9) / 6, tolerances::STANDARD);
-            EXPECT_EQ(texture.getWidth(), 2);
-            EXPECT_EQ(texture.getHeight(), 1);
-            EXPECT_NEAR(texture.getAverage(0, 0), 1, tolerances::STANDARD);
-            EXPECT_NEAR(texture.getAverage(1, 0), Float(2) , tolerances::STANDARD);
+            EXPECT_NEAR(coated, bare, tolerances::ACCUMULATED);
         }
 
         class MaterialTest : public SurfaceTest {
@@ -690,90 +955,141 @@ namespace lambda {
                     return Fluorophore(strength * std::sqrt(2 * constants::PI * variance) / shiftProbability, 1, allocator.make(lambdaExcitation), allocator.make(lambdaEmission), allocator.make(variance), allocator.make(variance), allocator.make(Float(0)), allocator.make(Float(1)));
                 }
 
-                Material makeDiffuse(Float reflectance, Fluorophore * fluorophore = nullptr) { return Material::makeDiffuse(makeSpectrumTexture(reflectance), fluorophore); }
+                DiffuseMaterial makeDiffuse(Float reflectance, Fluorophore * fluorophore = nullptr) { return DiffuseMaterial(makeSpectrumTexture(reflectance), fluorophore); }
 
-                Material makeFresnel(const Complex & n0, const Complex & n1, Float alpha) { return Material::makeFresnel(makeComplexSpectrum(n0), makeComplexSpectrum(n1), makeScalarTexture(alpha), makeScalarTexture(alpha)); }
+                FresnelMaterial makeFresnel(const Complex & n0, const Complex & n1, Float alpha) { return FresnelMaterial(makeComplexSpectrum(n0), makeComplexSpectrum(n1), makeScalarTexture(alpha), makeScalarTexture(alpha)); }
+
+                template <typename T>
+                SampledSpectrum<Float> expectMatchesDirect(MaterialPointer pointer, const T & material, const Ray & rOut) {
+                    EXPECT_EQ(pointer.isSpecular(intersection), material.isSpecular(intersection));
+
+                    SampledSpectrum<Float> pointerDensity;
+                    SampledSpectrum<Float> directDensity;
+
+                    SampledSpectrum<Float> pointerEvaluated = pointer.evaluate(intersection, rIn, rOut, pointerDensity, false);
+                    SampledSpectrum<Float> directEvaluated = material.evaluate(intersection, rIn, rOut, directDensity, false);
+
+                    EXPECT_EQ(pointerEvaluated, directEvaluated);
+                    EXPECT_EQ(pointerDensity, directDensity);
+
+                    Ray pointerRay = rIn;
+                    Ray directRay = rIn;
+
+                    Random pointerState = state;
+                    Random directState = state;
+
+                    Float pointerScale = 1;
+                    Float directScale = 1;
+
+                    bool pointerCollapsed = false;
+                    bool directCollapsed = false;
+
+                    SampledSpectrum<Float> pointerAttenuation = pointer.sample(intersection, pointerRay, nullptr, pointerDensity, pointerScale, pointerCollapsed, pointerState);
+                    SampledSpectrum<Float> directAttenuation = material.sample(intersection, directRay, nullptr, directDensity, directScale, directCollapsed, directState);
+
+                    EXPECT_EQ(pointerAttenuation, directAttenuation);
+                    EXPECT_EQ(pointerDensity, directDensity);
+                    EXPECT_EQ(pointerScale, directScale);
+                    EXPECT_EQ(pointerCollapsed, directCollapsed);
+
+                    expectEqual(pointerRay.getDirection(), directRay.getDirection());
+
+                    return pointerEvaluated;
+                }
         };
 
-        TEST_F(MaterialTest, DiffuseTypeQueries) {
-            Material material = makeDiffuse(Float(0.5));
+        TEST_F(MaterialTest, MaterialPointerDispatchesToTheWrappedType) {
+            DiffuseMaterial * diffuse = allocator.make(makeDiffuse(Float(0.5)));
+            FresnelMaterial * fresnel = allocator.make(makeFresnel(Complex(1), Complex(Float(1.5)), Float(0.3)));
+            CoatedMaterial * coated = allocator.make(CoatedMaterial(1, allocator.make(makeComplexSpectrum(Complex(Float(1.3)))), allocator.make(makeScalarTexture(100)), fresnel));
+            EmissiveMaterial * emissive = allocator.make(EmissiveMaterial(makeSpectrumTexture(3)));
 
-            EXPECT_FALSE(material.isIdealFresnel());
-            EXPECT_FALSE(material.isEmissive());
-            EXPECT_FALSE(material.isSpecular(intersection));
-            EXPECT_EQ(material.averageEmission(), 0);
+            Ray rOut(Vector<Float, 3>(), normalize(Vector<Float, 3>(0, 1, -1)), SampledSpectrum<Float>(550), nullptr);
+
+            SampledSpectrum<Float> evaluated[4] = {expectMatchesDirect(diffuse, *diffuse, rOut), expectMatchesDirect(fresnel, *fresnel, rOut), expectMatchesDirect(coated, *coated, rOut), expectMatchesDirect(emissive, *emissive, rOut)};
+
+            for (int i = 0; i < 4; i++)
+                for (int j = i + 1; j < 4; j++) EXPECT_FALSE(evaluated[i] == evaluated[j]);
         }
 
-        TEST_F(MaterialTest, FresnelTypeQueries) {
-            Material smooth = makeFresnel(Complex(1), Complex(Float(1.5)), 0);
-            Material rough = makeFresnel(Complex(1), Complex(Float(1.5)), Float(0.3));
+        TEST_F(MaterialTest, NonFluorescentMaterialsKeepTheirLambdas) {
+            FresnelMaterial fresnel = makeFresnel(Complex(1), Complex(Float(1.5)), Float(0.3));
+            CoatedMaterial coated(1, allocator.make(makeComplexSpectrum(Complex(Float(1.3)))), allocator.make(makeScalarTexture(100)), &fresnel);
+            EmissiveMaterial emissive(makeSpectrumTexture(3));
 
-            EXPECT_TRUE(smooth.isIdealFresnel());
-            EXPECT_FALSE(smooth.isEmissive());
-            EXPECT_EQ(smooth.averageEmission(), 0);
+            SampledSpectrum<Float> lambdas;
+
+            for (int i = 0; i < constants::HERO_COUNT; i++) lambdas[i] = 450 + Float(50 * i);
+
+            SampledSpectrum<Float> density(Float(0.7));
+
+            EXPECT_EQ(fresnel.sampleLambdas(intersection, lambdas, density, false, state), lambdas);
+            EXPECT_EQ(coated.sampleLambdas(intersection, lambdas, density, false, state), lambdas);
+            EXPECT_EQ(emissive.sampleLambdas(intersection, lambdas, density, false, state), lambdas);
+            EXPECT_EQ(density, SampledSpectrum<Float>(Float(0.7)));
+        }
+
+        TEST_F(MaterialTest, DiffuseAndEmissiveMaterialsAreNeverSpecular) {
+            DiffuseMaterial diffuse = makeDiffuse(Float(0.5));
+            EmissiveMaterial emissive(makeSpectrumTexture(3));
+
+            EXPECT_FALSE(diffuse.isSpecular(intersection));
+            EXPECT_FALSE(emissive.isSpecular(intersection));
+        }
+
+        TEST_F(MaterialTest, FresnelMaterialIsSpecularOnlyWhenSmooth) {
+            FresnelMaterial smooth = makeFresnel(Complex(1), Complex(Float(1.5)), 0);
+            FresnelMaterial rough = makeFresnel(Complex(1), Complex(Float(1.5)), Float(0.3));
 
             EXPECT_TRUE(smooth.isSpecular(intersection));
             EXPECT_FALSE(rough.isSpecular(intersection));
         }
 
         TEST_F(MaterialTest, FresnelIsSpecularWhenEitherRoughnessIsSmooth) {
-            Material material = Material::makeFresnel(makeComplexSpectrum(Complex(1)), makeComplexSpectrum(Complex(Float(1.5))), makeScalarTexture(Float(0.3)), makeScalarTexture(0));
+            FresnelMaterial material(makeComplexSpectrum(Complex(1)), makeComplexSpectrum(Complex(Float(1.5))), makeScalarTexture(Float(0.3)), makeScalarTexture(0));
 
             EXPECT_TRUE(material.isSpecular(intersection));
         }
 
-        TEST_F(MaterialTest, CoatedTypeQueries) {
-            Material smooth = makeFresnel(Complex(1), Complex(Float(1.5)), 0);
-            Material rough = makeFresnel(Complex(1), Complex(Float(1.5)), Float(0.3));
+        TEST_F(MaterialTest, CoatedMaterialIsSpecularWhenSubstrateIs) {
+            FresnelMaterial smooth = makeFresnel(Complex(1), Complex(Float(1.5)), 0);
+            FresnelMaterial rough = makeFresnel(Complex(1), Complex(Float(1.5)), Float(0.3));
 
-            Material smoothCoated = Material::makeCoated(1, allocator.make(makeComplexSpectrum(Complex(Float(1.3)))), allocator.make(makeScalarTexture(100)), &smooth);
-            Material roughCoated = Material::makeCoated(1, allocator.make(makeComplexSpectrum(Complex(Float(1.3)))), allocator.make(makeScalarTexture(100)), &rough);
-
-            EXPECT_FALSE(smoothCoated.isIdealFresnel());
-            EXPECT_FALSE(smoothCoated.isEmissive());
-            EXPECT_EQ(smoothCoated.averageEmission(), 0);
+            CoatedMaterial smoothCoated(1, allocator.make(makeComplexSpectrum(Complex(Float(1.3)))), allocator.make(makeScalarTexture(100)), &smooth);
+            CoatedMaterial roughCoated(1, allocator.make(makeComplexSpectrum(Complex(Float(1.3)))), allocator.make(makeScalarTexture(100)), &rough);
 
             EXPECT_TRUE(smoothCoated.isSpecular(intersection));
             EXPECT_FALSE(roughCoated.isSpecular(intersection));
         }
 
-        TEST_F(MaterialTest, EmissiveTypeQueries) {
-            Material material = Material::makeEmissive(makeSpectrumTexture(3));
+        TEST_F(MaterialTest, EmissiveAverageIsAverageOfEmission) {
+            Vector<Float, 1> pixels[2] = {Vector<Float, 1>(1), Vector<Float, 1>(3)};
 
-            EXPECT_TRUE(material.isEmissive());
-            EXPECT_FALSE(material.isIdealFresnel());
-            EXPECT_FALSE(material.isSpecular(intersection));
-            EXPECT_NEAR(material.averageEmission(), 3, tolerances::STANDARD);
+            EmissiveMaterial material(allocator.make(ScalarSpectrumTexture(allocator.make(ImageTexture<1>(allocator.make(Image<1>(2, 1, pixels)), 1, 1, 0, 0)))));
+
+            EXPECT_NEAR(material.getAverage(), 2, tolerances::STANDARD);
         }
 
         TEST_F(MaterialTest, EmissiveEmitsEvaluatedSpectrum) {
-            Material material = Material::makeEmissive(makeSpectrumTexture(3));
+            EmissiveMaterial material(makeSpectrumTexture(3));
 
-            SampledSpectrum<Float> emission = material.emission(intersection, rIn, false);
+            SampledSpectrum<Float> emission = material.evaluate(intersection, rIn, false);
 
             for (int i = 0; i < constants::HERO_COUNT; i++) EXPECT_EQ(emission[i], 3);
         }
 
         TEST_F(MaterialTest, EmissiveCollapsedEmitsOnlyFirstLane) {
-            Material material = Material::makeEmissive(makeSpectrumTexture(3));
+            EmissiveMaterial material(makeSpectrumTexture(3));
 
-            SampledSpectrum<Float> emission = material.emission(intersection, rIn, true);
+            SampledSpectrum<Float> emission = material.evaluate(intersection, rIn, true);
 
             EXPECT_EQ(emission[0], 3);
 
             for (int i = 1; i < constants::HERO_COUNT; i++) EXPECT_EQ(emission[i], 0);
         }
 
-        TEST_F(MaterialTest, NonEmissiveMaterialsDoNotEmit) {
-            Material diffuse = makeDiffuse(Float(0.5));
-            Material fresnel = makeFresnel(Complex(1), Complex(Float(1.5)), 0);
-
-            EXPECT_EQ(diffuse.emission(intersection, rIn, false), SampledSpectrum<Float>());
-            EXPECT_EQ(fresnel.emission(intersection, rIn, false), SampledSpectrum<Float>());
-        }
-
         TEST_F(MaterialTest, EmissiveDoesNotScatter) {
-            Material material = Material::makeEmissive(makeSpectrumTexture(3));
+            EmissiveMaterial material = EmissiveMaterial(makeSpectrumTexture(3));
 
             Ray rOut = rIn;
 
@@ -783,28 +1099,27 @@ namespace lambda {
             SampledSpectrum<Float> probabilityDensity, attenuation = material.sample(intersection, rOut, nullptr, probabilityDensity, radianceScale, collapsed, state);
 
             EXPECT_EQ(attenuation, SampledSpectrum<Float>());
-
-            SampledSpectrum<Float> evaluated = material.evaluate(intersection, rIn, rIn, probabilityDensity, collapsed);
-
-            EXPECT_EQ(evaluated, SampledSpectrum<Float>());
         }
 
         TEST_F(MaterialTest, SampleLambdasWithoutFluorophoreIsIdentity) {
-            Material materials[2] = { makeDiffuse(Float(0.5)), makeFresnel(Complex(1), Complex(Float(1.5)), 0) };
+            MaterialPointer * materials = allocator.allocate<MaterialPointer>(2);
+
+            materials[0] = allocator.make(makeDiffuse(Float(0.5)));
+            materials[1] = allocator.make(makeFresnel(Complex(1), Complex(Float(1.5)), 0));
 
             SampledSpectrum<Float> lambdas;
 
             for (int i = 0; i < constants::HERO_COUNT; i++) lambdas[i] = Float(450 + 50 * i);
 
-            for (const Material & material : materials) {
+            for (int i = 0; i < 2; i++) {
                 SampledSpectrum<Float> probabilityDensity(1);
 
-                EXPECT_EQ(material.sampleLambdas(intersection, lambdas, probabilityDensity, false, state), lambdas);
+                EXPECT_EQ(materials[i].sampleLambdas(intersection, lambdas, probabilityDensity, false, state), lambdas);
             }
         }
 
         TEST_F(MaterialTest, DiffuseEvaluateUsesLambertianDensity) {
-            Material material = makeDiffuse(Float(0.8));
+            DiffuseMaterial material = makeDiffuse(Float(0.8));
 
             Ray rOut(Vector<Float, 3>(), normalize(Vector<Float, 3>(0, 1, 1)), SampledSpectrum<Float>(550), nullptr);
 
@@ -821,7 +1136,7 @@ namespace lambda {
         }
 
         TEST_F(MaterialTest, DiffuseEvaluateBelowSurfaceIsZero) {
-            Material material = makeDiffuse(Float(0.8));
+            DiffuseMaterial material = makeDiffuse(Float(0.8));
 
             Ray rOut(Vector<Float, 3>(), Vector<Float, 3>(0, -1, 0), SampledSpectrum<Float>(550), nullptr);
 
@@ -834,7 +1149,7 @@ namespace lambda {
         }
 
         TEST_F(MaterialTest, DiffuseEvaluateCollapsedFillsFirstLaneOnly) {
-            Material material = makeDiffuse(Float(0.8));
+            DiffuseMaterial material = makeDiffuse(Float(0.8));
 
             Ray rOut(Vector<Float, 3>(), Vector<Float, 3>(0, 1, 0), SampledSpectrum<Float>(550), nullptr);
 
@@ -846,7 +1161,7 @@ namespace lambda {
         }
 
         TEST_F(MaterialTest, DiffuseSamplingDoesNotCollapseOrRescaleRadiance) {
-            Material material = makeDiffuse(Float(0.8));
+            DiffuseMaterial material = makeDiffuse(Float(0.8));
 
             for (int i = 0; i < 1000; i++) {
                 Ray rOut = rIn;
@@ -864,7 +1179,7 @@ namespace lambda {
         }
 
         TEST_F(MaterialTest, DiffuseSampleWeightsAreFiniteAndNonNegative) {
-            Material material = makeDiffuse(Float(0.8));
+            DiffuseMaterial material = makeDiffuse(Float(0.8));
 
             for (int i = 0; i < 1000; i++) {
                 Ray rOut = rIn;
@@ -882,7 +1197,7 @@ namespace lambda {
         }
 
         TEST_F(MaterialTest, DiffuseSampleDensityMatchesEvaluatedDensity) {
-            Material material = makeDiffuse(Float(0.8));
+            DiffuseMaterial material = makeDiffuse(Float(0.8));
 
             for (int i = 0; i < 1000; i++) {
                 Ray rOut = rIn;
@@ -903,7 +1218,7 @@ namespace lambda {
         }
 
         TEST_F(MaterialTest, DiffuseSamplingIsCosineWeightedAboveSurface) {
-            Material material = makeDiffuse(Float(0.8));
+            DiffuseMaterial material = makeDiffuse(Float(0.8));
 
             Float sum = 0;
 
@@ -928,7 +1243,7 @@ namespace lambda {
         }
 
         TEST_F(MaterialTest, DiffuseSamplingStartsAtSurfacePointWithSameLambdas) {
-            Material material = makeDiffuse(Float(0.8));
+            DiffuseMaterial material = makeDiffuse(Float(0.8));
 
             intersection.transformedPoint = Vector<Float, 3>(1, 2, 3);
 
@@ -947,7 +1262,7 @@ namespace lambda {
         }
 
         TEST_F(MaterialTest, DiffuseSampleWeightEqualsReflectance) {
-            Material material = makeDiffuse(Float(0.25));
+            DiffuseMaterial material = makeDiffuse(Float(0.25));
 
             for (int i = 0; i < 1000; i++) {
                 Ray rOut = rIn;
@@ -966,7 +1281,7 @@ namespace lambda {
         TEST_F(MaterialTest, FluorescentSampleWeightIsReflectancePlusInShift) {
             Fluorophore fluorophore = makeFluorophore(400, 500, 40);
 
-            Material material = makeDiffuse(Float(0.3), &fluorophore);
+            DiffuseMaterial material = makeDiffuse(Float(0.3), &fluorophore);
 
             int weighted = 0;
 
@@ -997,7 +1312,7 @@ namespace lambda {
         TEST_F(MaterialTest, FluorescentSampleWithoutReflectanceGivesOtherLanesZeroWeight) {
             Fluorophore fluorophore = makeFluorophore(330, 420, 15);
 
-            Material material = makeDiffuse(0, &fluorophore);
+            DiffuseMaterial material = makeDiffuse(0, &fluorophore);
 
             SampledSpectrum<Float> lambdas;
 
@@ -1024,7 +1339,7 @@ namespace lambda {
 
             Fluorophore fluorophore(Float(0.6) * std::sqrt(2 * constants::PI * varianceExcitation) / (std::erfc((330 - 420) / std::sqrt(2 * (varianceExcitation + varianceExcitation)))), 1, allocator.make(Float(330)), allocator.make(Float(420)), allocator.make(varianceExcitation), allocator.make(varianceExcitation), allocator.make(Float(0)), allocator.make(Float(1)));
 
-            Material material = makeDiffuse(Float(0.1), &fluorophore);
+            DiffuseMaterial material = makeDiffuse(Float(0.1), &fluorophore);
 
             SampledSpectrum<Float> lambdas(420);
 
@@ -1038,9 +1353,9 @@ namespace lambda {
         }
 
         TEST_F(MaterialTest, SmoothDielectricReflectsOrRefractsBySnellsLaw) {
-            Material material = makeFresnel(Complex(1), Complex(Float(1.5)), 0);
+            FresnelMaterial material = makeFresnel(Complex(1), Complex(Float(1.5)), 0);
 
-            Medium medium = Medium::makeHomogeneous(makeSpectrum(0), makeSpectrum(0), 0, nullptr);
+            MediumPointer medium = allocator.make(HomogeneousMedium(makeSpectrum(0), makeSpectrum(0), 0, nullptr));
 
             Float sinThetaI = std::sin(constants::PI / 4);
             Float ratio = Float(1) / Float(1.5);
@@ -1054,7 +1369,7 @@ namespace lambda {
                 Float radianceScale = 1;
                 bool collapsed = false;
 
-                SampledSpectrum<Float> probabilityDensity, attenuation = material.sample(intersection, rOut, &medium, probabilityDensity, radianceScale, collapsed, state);
+                SampledSpectrum<Float> probabilityDensity, attenuation = material.sample(intersection, rOut, medium, probabilityDensity, radianceScale, collapsed, state);
 
                 Vector<Float, 3> direction = rOut.getDirection();
 
@@ -1072,7 +1387,7 @@ namespace lambda {
 
                     EXPECT_NEAR(std::sqrt(direction[0] * direction[0] + direction[2] * direction[2]), ratio * sinThetaI, tolerances::STANDARD);
                     EXPECT_NEAR(radianceScale, ratio * ratio, tolerances::STANDARD);
-                    EXPECT_EQ(rOut.getMedium(), &medium);
+                    EXPECT_EQ(rOut.getMedium(), medium);
                     EXPECT_NEAR(attenuation[0], ratio * ratio, tolerances::STANDARD);
                     EXPECT_FALSE(collapsed);
                 }
@@ -1081,7 +1396,7 @@ namespace lambda {
             Float reflectance = 0;
             Float transmittance = 0;
 
-            Material::fresnelReflectanceTransmittance(nullptr, intersection, Complex(1), Complex(Float(1.5)), std::cos(constants::PI / 4), 550, reflectance, transmittance);
+            material.fresnel(intersection, Complex(1), Complex(Float(1.5)), std::cos(constants::PI / 4), 550, reflectance, transmittance);
 
             Float expected = reflectance / (reflectance + transmittance);
 
@@ -1090,7 +1405,7 @@ namespace lambda {
         }
 
         TEST_F(MaterialTest, SmoothDielectricReflectsTotallyInsideBeyondCriticalAngle) {
-            Material material = makeFresnel(Complex(1), Complex(Float(1.5)), 0);
+            FresnelMaterial material = makeFresnel(Complex(1), Complex(Float(1.5)), 0);
 
             intersection.frontFacing = false;
 
@@ -1110,12 +1425,12 @@ namespace lambda {
         }
 
         TEST_F(MaterialTest, SmoothConductorAlwaysReflects) {
-            Material material = makeFresnel(Complex(1), Complex(Float(0.2), 3), 0);
+            FresnelMaterial material = makeFresnel(Complex(1), Complex(Float(0.2), 3), 0);
 
             Float reflectance = 0;
             Float transmittance = 0;
 
-            Material::fresnelReflectanceTransmittance(nullptr, intersection, Complex(1), Complex(Float(0.2), 3), std::cos(constants::PI / 4), 550, reflectance, transmittance);
+            material.fresnel(intersection, Complex(1), Complex(Float(0.2), 3), std::cos(constants::PI / 4), 550, reflectance, transmittance);
 
             for (int i = 0; i < 100; i++) {
                 Ray rOut = rIn;
@@ -1132,10 +1447,10 @@ namespace lambda {
         }
 
         TEST_F(MaterialTest, DispersiveRefractionCollapsesWavelengths) {
-            Float lambdas[2] = { 400, 700 };
-            Complex n1[2] = { Complex(Float(1.6)), Complex(Float(1.5)) };
+            Float lambdas[2] = {400, 700};
+            Complex n1[2] = {Complex(Float(1.6)), Complex(Float(1.5))};
 
-            Material material = Material::makeFresnel(makeComplexSpectrum(Complex(1)), allocator.make(LinearSpectrum<Complex>(2, lambdas, n1)), makeScalarTexture(0), makeScalarTexture(0));
+            FresnelMaterial material(makeComplexSpectrum(Complex(1)), allocator.make(LinearSpectrum<Complex>(2, lambdas, n1)), makeScalarTexture(0), makeScalarTexture(0));
 
             SampledSpectrum<Float> hero;
 
@@ -1164,7 +1479,7 @@ namespace lambda {
         }
 
         TEST_F(MaterialTest, NonDispersiveRefractionKeepsAllWavelengths) {
-            Material material = makeFresnel(Complex(1), Complex(Float(1.5)), 0);
+            FresnelMaterial material = makeFresnel(Complex(1), Complex(Float(1.5)), 0);
 
             for (int i = 0; i < 200; i++) {
                 Ray rOut = rIn;
@@ -1180,8 +1495,8 @@ namespace lambda {
             }
         }
 
-        TEST_F(MaterialTest, RoughConductorSampling) {
-            Material material = makeFresnel(Complex(1), Complex(Float(0.2), 3), Float(0.3));
+        TEST_F(MaterialTest, RoughConductorSampleWeightsAreFiniteAndNonNegative) {
+            FresnelMaterial material = makeFresnel(Complex(1), Complex(Float(0.2), 3), Float(0.3));
 
             for (int i = 0; i < 1000; i++) {
                 Ray rOut = rIn;
@@ -1192,21 +1507,40 @@ namespace lambda {
                 SampledSpectrum<Float> probabilityDensity, attenuation = material.sample(intersection, rOut, nullptr, probabilityDensity, radianceScale, collapsed, state);
 
                 for (int j = 0; j < constants::HERO_COUNT; j++) {
-                    EXPECT_FALSE(std::isnan(attenuation[j]));
-                    EXPECT_FALSE(std::isinf(attenuation[j]));
+                    EXPECT_TRUE(std::isfinite(attenuation[j]));
 
                     EXPECT_GE(attenuation[j], 0);
                 }
 
-                if (attenuation[0] > 0) {
-                    EXPECT_GT(probabilityDensity[0], 0);
-                    EXPECT_GT(rOut.getDirection()[1], 0);
-                }
             }
         }
 
+        TEST_F(MaterialTest, RoughConductorWeightedSamplesReflectAboveTheSurface) {
+            FresnelMaterial material = makeFresnel(Complex(1), Complex(Float(0.2), 3), Float(0.3));
+
+            int weighted = 0;
+
+            for (int i = 0; i < 1000; i++) {
+                Ray rOut = rIn;
+
+                Float radianceScale = 1;
+                bool collapsed = false;
+
+                SampledSpectrum<Float> probabilityDensity, attenuation = material.sample(intersection, rOut, nullptr, probabilityDensity, radianceScale, collapsed, state);
+
+                if (attenuation[0] > 0) {
+                    EXPECT_GT(probabilityDensity[0], 0);
+                    EXPECT_GT(rOut.getDirection()[1], 0);
+
+                    weighted++;
+                }
+            }
+
+            EXPECT_GT(weighted, 0);
+        }
+
         TEST_F(MaterialTest, RoughConductorAlbedoConsistency) {
-            Material material = makeFresnel(Complex(1), Complex(Float(0.2), 3), Float(0.3));
+            FresnelMaterial material = makeFresnel(Complex(1), Complex(Float(0.2), 3), Float(0.3));
 
             Float sum = 0;
 
@@ -1241,7 +1575,7 @@ namespace lambda {
         }
 
         TEST_F(MaterialTest, RoughConductorConservesEnergy) {
-            Material material = makeFresnel(Complex(1), Complex(Float(0.2), 3), Float(0.3));
+            FresnelMaterial material = makeFresnel(Complex(1), Complex(Float(0.2), 3), Float(0.3));
 
             Float sum = 0;
 
@@ -1261,7 +1595,7 @@ namespace lambda {
         }
 
         TEST_F(MaterialTest, RoughDielectricConservesEnergy) {
-            Material material = makeFresnel(Complex(1), Complex(Float(1.5)), Float(0.3));
+            FresnelMaterial material = makeFresnel(Complex(1), Complex(Float(1.5)), Float(0.3));
 
             Float sum = 0;
 
@@ -1280,10 +1614,52 @@ namespace lambda {
             EXPECT_GT(sum / 5000, Float(0.85));
         }
 
-        TEST_F(MaterialTest, CoatedSamplingProducesFiniteNonNegativeWeights) {
-            Material substrate = makeFresnel(Complex(1), Complex(Float(1.5)), Float(0.3));
+        TEST_F(MaterialTest, SmoothFresnelCannotBeEvaluatedAndReportsUnitDensity) {
+            FresnelMaterial material = makeFresnel(Complex(1), Complex(Float(1.5)), 0);
 
-            Material material = Material::makeCoated(1, allocator.make(makeComplexSpectrum(Complex(Float(1.3)))), allocator.make(makeScalarTexture(100)), &substrate);
+            Ray rOut(Vector<Float, 3>(), Vector<Float, 3>(0, 1, 1), SampledSpectrum<Float>(550), nullptr);
+
+            bool collapsed = false;
+
+            SampledSpectrum<Float> probabilityDensity, attenuation = material.evaluate(intersection, rIn, rOut, probabilityDensity, collapsed);
+
+            EXPECT_EQ(attenuation, SampledSpectrum<Float>());
+            EXPECT_EQ(probabilityDensity, SampledSpectrum<Float>(1));
+        }
+
+        TEST_F(MaterialTest, IndexMatchedRoughInterfaceTransmitsStraightThrough) {
+            FresnelMaterial material = makeFresnel(Complex(Float(1.5)), Complex(Float(1.5)), Float(0.3));
+
+            Ray rOut(Vector<Float, 3>(), rIn.getDirection(), SampledSpectrum<Float>(550), nullptr);
+
+            bool collapsed = false;
+
+            SampledSpectrum<Float> probabilityDensity, attenuation = material.evaluate(intersection, rIn, rOut, probabilityDensity, collapsed);
+
+            EXPECT_EQ(attenuation, SampledSpectrum<Float>());
+
+            for (int i = 0; i < constants::HERO_COUNT; i++) EXPECT_NEAR(probabilityDensity[i], std::fabs(dot(intersection.transformedNormal, rOut.getDirection())), tolerances::STANDARD);
+        }
+
+        TEST_F(MaterialTest, PerfectlyAbsorbingInterfaceDoesNotScatter) {
+            FresnelMaterial material = makeFresnel(Complex(Float(1.5), 3), Complex(Float(1.5), 3), 0);
+
+            Ray rOut = rIn;
+
+            Float radianceScale = 2;
+            bool collapsed = false;
+
+            SampledSpectrum<Float> probabilityDensity, attenuation = material.sample(intersection, rOut, nullptr, probabilityDensity, radianceScale, collapsed, state);
+
+            EXPECT_EQ(attenuation, SampledSpectrum<Float>());
+            EXPECT_EQ(probabilityDensity, SampledSpectrum<Float>(1));
+            EXPECT_EQ(radianceScale, 1);
+        }
+
+        TEST_F(MaterialTest, CoatedSamplingProducesFiniteNonNegativeWeights) {
+            FresnelMaterial substrate = makeFresnel(Complex(1), Complex(Float(1.5)), Float(0.3));
+
+            CoatedMaterial material(1, allocator.make(makeComplexSpectrum(Complex(Float(1.3)))), allocator.make(makeScalarTexture(100)), &substrate);
 
             for (int i = 0; i < 1000; i++) {
                 Ray rOut = rIn;
@@ -1302,15 +1678,34 @@ namespace lambda {
             }
         }
 
+        TEST_F(MaterialTest, VanishingCoatingEvaluatesLikeItsSubstrate) {
+            FresnelMaterial substrate = makeFresnel(Complex(1), Complex(Float(1.5)), Float(0.3));
+
+            CoatedMaterial coated(1, allocator.make(makeComplexSpectrum(Complex(Float(1.3)))), allocator.make(makeScalarTexture(Float(1e-3))), &substrate);
+
+            Ray rOut(Vector<Float, 3>(), normalize(Vector<Float, 3>(0, 1, 1)), SampledSpectrum<Float>(550), nullptr);
+
+            bool collapsed = false;
+
+            SampledSpectrum<Float> coatedDensity, substrateDensity, coatedWeight = coated.evaluate(intersection, rIn, rOut, coatedDensity, collapsed), substrateWeight = substrate.evaluate(intersection, rIn, rOut, substrateDensity, collapsed);
+
+            for (int i = 0; i < constants::HERO_COUNT; i++) {
+                EXPECT_GT(substrateWeight[i], 0);
+
+                EXPECT_NEAR(coatedWeight[i], substrateWeight[i], tolerances::COARSE * substrateWeight[i]);
+                EXPECT_NEAR(coatedDensity[i], substrateDensity[i], tolerances::COARSE * substrateDensity[i]);
+            }
+        }
+
         class MediumTest : public SurfaceTest {
             protected:
-                Ray makeRay(const Medium & medium) { return Ray(Vector<Float, 3>(0, 0, 0), Vector<Float, 3>(0, 0, 1), SampledSpectrum<Float>(550), &medium); }
+                Ray makeRay(MediumPointer medium) { return Ray(Vector<Float, 3>(), Vector<Float, 3>(0, 0, 1), SampledSpectrum<Float>(550), medium); }
 
-                Medium makeHomogeneous(Float sigmaA, Float sigmaS, Float g) { return Medium::makeHomogeneous(makeSpectrum(sigmaA), makeSpectrum(sigmaS), g, nullptr); }
+                HomogeneousMedium makeHomogeneous(Float sigmaA, Float sigmaS, Float g) { return HomogeneousMedium(makeSpectrum(sigmaA), makeSpectrum(sigmaS), g, nullptr); }
         };
 
         TEST_F(MediumTest, HomogeneousTransmittanceFollowsBeerLambert) {
-            Medium medium = makeHomogeneous(Float(0.1), Float(0.4), 0);
+            MediumPointer medium = allocator.make(makeHomogeneous(Float(0.1), Float(0.4), 0));
 
             Ray rIn = makeRay(medium);
 
@@ -1322,7 +1717,7 @@ namespace lambda {
         }
 
         TEST_F(MediumTest, HomogeneousTransmittanceCollapsedFillsFirstLane) {
-            Medium medium = makeHomogeneous(Float(0.1), Float(0.4), 0);
+            MediumPointer medium = allocator.make(makeHomogeneous(Float(0.1), Float(0.4), 0));
 
             Ray rIn = makeRay(medium);
 
@@ -1336,8 +1731,8 @@ namespace lambda {
         }
 
         TEST_F(MediumTest, HomogeneousTransmittanceToInfinity) {
-            Medium attenuating = makeHomogeneous(Float(0.1), Float(0.4), 0);
-            Medium vacuum = makeHomogeneous(0, 0, 0);
+            MediumPointer attenuating = allocator.make(makeHomogeneous(Float(0.1), Float(0.4), 0));
+            MediumPointer vacuum = allocator.make(makeHomogeneous(0, 0, 0));
 
             intersection.t = constants::MAX;
 
@@ -1346,7 +1741,7 @@ namespace lambda {
         }
 
         TEST_F(MediumTest, HomogeneousSampleLambdasWithoutFluorophoreIsIdentity) {
-            Medium medium = makeHomogeneous(Float(0.1), Float(0.4), 0);
+            HomogeneousMedium medium = makeHomogeneous(Float(0.1), Float(0.4), 0);
 
             SampledSpectrum<Float> lambdas(550);
             SampledSpectrum<Float> probabilityDensity(1);
@@ -1355,7 +1750,7 @@ namespace lambda {
         }
 
         TEST_F(MediumTest, HomogeneousSamplingDoesNotCollapse) {
-            Medium medium = makeHomogeneous(Float(0.1), Float(0.9), Float(0.5));
+            MediumPointer medium = allocator.make(makeHomogeneous(Float(0.1), Float(0.9), Float(0.5)));
 
             Ray rIn = makeRay(medium);
 
@@ -1373,7 +1768,7 @@ namespace lambda {
         }
 
         TEST_F(MediumTest, HomogeneousSampleWeightsAreFiniteAndNonNegative) {
-            Medium medium = makeHomogeneous(Float(0.1), Float(0.9), Float(0.5));
+            MediumPointer medium = allocator.make(makeHomogeneous(Float(0.1), Float(0.9), Float(0.5)));
 
             Ray rIn = makeRay(medium);
 
@@ -1392,7 +1787,7 @@ namespace lambda {
         }
 
         TEST_F(MediumTest, HomogeneousSampleDensityMatchesPhaseFunction) {
-            Medium medium = makeHomogeneous(Float(0.1), Float(0.9), Float(0.5));
+            MediumPointer medium = allocator.make(makeHomogeneous(Float(0.1), Float(0.9), Float(0.5)));
 
             Ray rIn = makeRay(medium);
 
@@ -1414,7 +1809,7 @@ namespace lambda {
         }
 
         TEST_F(MediumTest, HomogeneousSamplingWeightIsScatteringCoefficient) {
-            Medium medium = makeHomogeneous(Float(0.1), Float(0.9), Float(0.5));
+            MediumPointer medium = allocator.make(makeHomogeneous(Float(0.1), Float(0.9), Float(0.5)));
 
             Ray rIn = makeRay(medium);
 
@@ -1430,7 +1825,7 @@ namespace lambda {
         }
 
         TEST_F(MediumTest, HomogeneousSamplingStartsAtScatterPoint) {
-            Medium medium = makeHomogeneous(Float(0.1), Float(0.9), Float(0.5));
+            MediumPointer medium = allocator.make(makeHomogeneous(Float(0.1), Float(0.9), Float(0.5)));
 
             Ray rIn = makeRay(medium);
 
@@ -1447,11 +1842,11 @@ namespace lambda {
             expectEqual(rOut.getOrigin(), intersection.transformedPoint);
 
             EXPECT_NEAR(rOut.getDirection().length(), 1, tolerances::STANDARD);
-            EXPECT_EQ(rOut.getMedium(), &medium);
+            EXPECT_EQ(rOut.getMedium(), medium);
         }
 
         TEST_F(MediumTest, HomogeneousCollapsedSamplingFillsFirstLane) {
-            Medium medium = makeHomogeneous(Float(0.1), Float(0.9), Float(0.5));
+            MediumPointer medium = allocator.make(makeHomogeneous(Float(0.1), Float(0.9), Float(0.5)));
 
             Ray rIn = makeRay(medium);
 
@@ -1465,11 +1860,11 @@ namespace lambda {
         }
 
         TEST_F(MediumTest, IsotropicPhaseFunctionIsUniform) {
-            Medium medium = makeHomogeneous(Float(0.1), Float(0.9), 0);
+            MediumPointer medium = allocator.make(makeHomogeneous(Float(0.1), Float(0.9), 0));
 
             Ray rIn = makeRay(medium);
 
-            Ray rOut(Vector<Float, 3>(), Vector<Float, 3>(1, 0, 0), SampledSpectrum<Float>(550), &medium);
+            Ray rOut(Vector<Float, 3>(), Vector<Float, 3>(1, 0, 0), SampledSpectrum<Float>(550), medium);
 
             SampledSpectrum<Float> probabilityDensity;
 
@@ -1479,8 +1874,8 @@ namespace lambda {
         }
 
         TEST_F(MediumTest, PhaseFunctionPeaksAlongScatteringDirection) {
-            Medium forward = makeHomogeneous(Float(0.1), Float(0.9), Float(0.6));
-            Medium backward = makeHomogeneous(Float(0.1), Float(0.9), Float(-0.6));
+            MediumPointer forward = allocator.make(makeHomogeneous(Float(0.1), Float(0.9), Float(0.6)));
+            MediumPointer backward = allocator.make(makeHomogeneous(Float(0.1), Float(0.9), Float(-0.6)));
 
             Ray rIn = makeRay(forward);
 
@@ -1499,14 +1894,14 @@ namespace lambda {
         }
 
         TEST_F(MediumTest, PhaseFunctionIntegratesToOne) {
-            Medium medium = makeHomogeneous(Float(0.1), Float(0.9), Float(0.5));
+            MediumPointer medium = allocator.make(makeHomogeneous(Float(0.1), Float(0.9), Float(0.5)));
 
             Ray rIn = makeRay(medium);
 
             Float sum = 0;
 
             for (int i = 0; i < 20000; i++) {
-                Ray rOut(Vector<Float, 3>(), utils::randomUnitVector(state), SampledSpectrum<Float>(550), &medium);
+                Ray rOut(Vector<Float, 3>(), utils::randomUnitVector(state), SampledSpectrum<Float>(550), medium);
 
                 SampledSpectrum<Float> probabilityDensity;
 
@@ -1519,10 +1914,10 @@ namespace lambda {
         }
 
         TEST_F(MediumTest, SampledScatteringHasAsymmetryParameterAsMeanCosine) {
-            Float asymmetries[2] = { Float(0.5), Float(-0.5) };
+            Float asymmetries[2] = {Float(0.5), Float(-0.5)};
 
             for (Float g : asymmetries) {
-                Medium medium = makeHomogeneous(Float(0.1), Float(0.9), g);
+                MediumPointer medium = allocator.make(makeHomogeneous(Float(0.1), Float(0.9), g));
 
                 Ray rIn = makeRay(medium);
 
@@ -1545,7 +1940,7 @@ namespace lambda {
         }
 
         TEST_F(MediumTest, DistanceSampleTransmittancesAreFiniteAndNonNegative) {
-            Medium medium = makeHomogeneous(Float(0.1), Float(0.9), Float(0.5));
+            MediumPointer medium = allocator.make(makeHomogeneous(Float(0.1), Float(0.9), Float(0.5)));
 
             Ray rIn = makeRay(medium);
 
@@ -1567,7 +1962,7 @@ namespace lambda {
         }
 
         TEST_F(MediumTest, DistanceSampleBeforeSurfaceMovesIntersectionOntoRay) {
-            Medium medium = makeHomogeneous(Float(0.1), Float(0.9), Float(0.5));
+            MediumPointer medium = allocator.make(makeHomogeneous(Float(0.1), Float(0.9), Float(0.5)));
 
             Ray rIn = makeRay(medium);
 
@@ -1598,7 +1993,7 @@ namespace lambda {
         }
 
         TEST_F(MediumTest, DistanceSampleBeyondSurfaceKeepsSurfaceIntersection) {
-            Medium medium = makeHomogeneous(Float(0.01), Float(0.01), Float(0.5));
+            MediumPointer medium = allocator.make(makeHomogeneous(Float(0.01), Float(0.01), Float(0.5)));
 
             Ray rIn = makeRay(medium);
 
@@ -1627,7 +2022,7 @@ namespace lambda {
         }
 
         TEST_F(MediumTest, DistanceSamplingCollapsedFillsFirstLane) {
-            Medium medium = makeHomogeneous(Float(0.1), Float(0.9), Float(0.5));
+            MediumPointer medium = allocator.make(makeHomogeneous(Float(0.1), Float(0.9), Float(0.5)));
 
             Ray rIn = makeRay(medium);
 
@@ -1643,7 +2038,7 @@ namespace lambda {
         }
 
         TEST_F(MediumTest, DistanceSamplingThroughVacuumReachesSurface) {
-            Medium medium = makeHomogeneous(0, 0, 0);
+            MediumPointer medium = allocator.make(makeHomogeneous(0, 0, 0));
 
             Ray rIn = makeRay(medium);
 
@@ -1661,7 +2056,7 @@ namespace lambda {
         }
 
         TEST_F(MediumTest, DistanceSamplingToInfinityInVacuumStaysUnbounded) {
-            Medium medium = makeHomogeneous(0, 0, 0);
+            MediumPointer medium = allocator.make(makeHomogeneous(0, 0, 0));
 
             Ray rIn = makeRay(medium);
 
@@ -1679,7 +2074,7 @@ namespace lambda {
         }
 
         TEST_F(MediumTest, DistanceSamplingThroughAbsorberWeightsByTransmittance) {
-            Medium medium = makeHomogeneous(Float(0.3), 0, 0);
+            MediumPointer medium = allocator.make(makeHomogeneous(Float(0.3), 0, 0));
 
             Ray rIn = makeRay(medium);
 
@@ -1701,7 +2096,7 @@ namespace lambda {
             Float sigmaA = Float(0.28);
             Float sigmaS = Float(0.02);
 
-            Medium medium = makeHomogeneous(sigmaA, sigmaS, Float(0.5));
+            MediumPointer medium = allocator.make(makeHomogeneous(sigmaA, sigmaS, Float(0.5)));
 
             Ray rIn = makeRay(medium);
 
@@ -1738,7 +2133,7 @@ namespace lambda {
             Float sigmaT = sigmaA + sigmaS;
             Float distance = 10;
 
-            Medium medium = makeHomogeneous(sigmaA, sigmaS, Float(0.5));
+            MediumPointer medium = allocator.make(makeHomogeneous(sigmaA, sigmaS, Float(0.5)));
 
             Ray rIn = makeRay(medium);
 
@@ -1770,6 +2165,94 @@ namespace lambda {
             Float variance = std::fmax(sumSquared / 5000 - mean * mean, Float(0));
 
             EXPECT_NEAR(mean, expected, 5 * std::sqrt(variance / 5000) + tolerances::STANDARD);
+        }
+
+        TEST_F(MediumTest, FluorescentMediumSampleLambdasOnlyShiftsToLongerEmissionWavelengths) {
+            Fluorophore * fluorophore = allocator.make(Fluorophore(1, 1, allocator.make(Float(400)), allocator.make(Float(500)), allocator.make(Float(400)), allocator.make(Float(400)), allocator.make(Float(0)), allocator.make(Float(1))));
+
+            HomogeneousMedium medium(makeSpectrum(Float(0.1)), makeSpectrum(Float(0.2)), 0, fluorophore);
+
+            SampledSpectrum<Float> lambdas(500);
+
+            int shifted = 0;
+
+            for (int i = 0; i < 1000; i++) {
+                SampledSpectrum<Float> probabilityDensity(1);
+
+                SampledSpectrum<Float> excitation = medium.sampleLambdas(lambdas, probabilityDensity, false, state);
+
+                for (int j = 0; j < constants::HERO_COUNT; j++) {
+                    EXPECT_LE(excitation[j], lambdas[j]);
+                    EXPECT_GE(probabilityDensity[j], 0);
+
+                    if (excitation[j] < lambdas[j]) shifted++;
+                }
+            }
+
+            EXPECT_GT(shifted, 0);
+        }
+
+        TEST_F(MediumTest, FluorescentMediumSampleLambdasCollapsedTouchesOnlyFirstLane) {
+            Fluorophore * fluorophore = allocator.make(Fluorophore(1, 1, allocator.make(Float(400)), allocator.make(Float(500)), allocator.make(Float(400)), allocator.make(Float(400)), allocator.make(Float(0)), allocator.make(Float(1))));
+
+            HomogeneousMedium medium(makeSpectrum(Float(0.1)), makeSpectrum(Float(0.2)), 0, fluorophore);
+
+            SampledSpectrum<Float> lambdas;
+
+            for (int i = 0; i < constants::HERO_COUNT; i++) lambdas[i] = Float(500 + 20 * i);
+
+            for (int i = 0; i < 100; i++) {
+                SampledSpectrum<Float> probabilityDensity(1);
+
+                SampledSpectrum<Float> excitation = medium.sampleLambdas(lambdas, probabilityDensity, true, state);
+
+                for (int j = 1; j < constants::HERO_COUNT; j++) {
+                    EXPECT_EQ(excitation[j], lambdas[j]);
+                    EXPECT_EQ(probabilityDensity[j], 1);
+                }
+            }
+        }
+
+        TEST_F(MediumTest, FluorescentUnboundedDistanceSamplingEstimatesEffectiveAlbedo) {
+            Fluorophore * fluorophore = allocator.make(Fluorophore(1, 1, allocator.make(Float(450)), allocator.make(Float(550)), allocator.make(Float(400)), allocator.make(Float(400)), allocator.make(Float(0)), allocator.make(Float(1))));
+
+            Float sigmaA = Float(0.28);
+            Float sigmaS = Float(0.02);
+
+            MediumPointer medium = allocator.make(HomogeneousMedium(makeSpectrum(sigmaA), makeSpectrum(sigmaS), Float(0.5), fluorophore));
+
+            Ray rIn = makeRay(medium);
+
+            Float effectiveS = sigmaS + fluorophore->inShift(550);
+            Float effectiveT = sigmaA + sigmaS + fluorophore->outShift(550);
+
+            ASSERT_GT(fluorophore->inShift(550), 0);
+
+            Float sum = 0;
+            Float sumSquared = 0;
+
+            for (int i = 0; i < 5000; i++) {
+                Intersection surfaceIntersection;
+
+                surfaceIntersection.t = constants::MAX;
+                surfaceIntersection.isSurface = true;
+
+                bool collapsed = false;
+
+                SampledSpectrum<Float> probabilityDensity, transmittance = medium.sampleDistance(surfaceIntersection, rIn, probabilityDensity, collapsed, state);
+
+                ASSERT_GT(probabilityDensity[0], 0);
+
+                Float value = transmittance[0] * effectiveS;
+
+                sum += value;
+                sumSquared += value * value;
+            }
+
+            Float mean = sum / 5000;
+            Float variance = std::fmax(sumSquared / 5000 - mean * mean, Float(0));
+
+            EXPECT_NEAR(mean, effectiveS / effectiveT, 5 * std::sqrt(variance / 5000) + tolerances::STANDARD);
         }
     }
 }
